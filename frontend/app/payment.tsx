@@ -14,8 +14,10 @@ import { View, Text, StyleSheet, ActivityIndicator } from "react-native";
 import { useRouter } from "expo-router";
 import { useAuth } from "../src/auth";
 import { colors, spacing } from "../src/theme";
+import { useSecureScreen } from "../src/use-secure-screen";
 
 export default function RegistrationPaymentRedirect() {
+  useSecureScreen();
   const router = useRouter();
   const { user } = useAuth();
 

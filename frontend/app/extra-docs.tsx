@@ -9,6 +9,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../src/api";
 import { colors, radii, spacing } from "../src/theme";
 import { pickFromLibrary, takePhoto } from "../src/imagePick";
+import { useSecureScreen } from "../src/use-secure-screen";
 
 type Slot = {
   key: "cibil_report" | "bank_statement" | "income_proof" | "other";
@@ -38,6 +39,7 @@ type Status = {
 };
 
 export default function ExtraDocs() {
+  useSecureScreen();
   const router = useRouter();
   const [status, setStatus] = useState<Status | null>(null);
   const [loading, setLoading] = useState(true);

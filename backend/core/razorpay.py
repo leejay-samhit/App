@@ -38,6 +38,21 @@ async def get_creds() -> Dict[str, Any]:
     return {"key_id": "", "key_secret": "", "source": "none", "is_mock": True}
 
 
+# Jun-2027 security hardening. Mock (simulated) settlement credits value with
+# NO money taken, so it is OFF unless ALLOW_MOCK_PAYMENTS is explicitly true.
+# The preview .env sets it; a production deploy must not (or must have live
+# Razorpay keys, which makes mock mode unreachable).
+def mock_allowed() -> bool:
+    return (os.environ.get("ALLOW_MOCK_PAYMENTS", "false").strip().lower()
+            in ("1", "true", "yes", "on"))
+
+
+def assert_mock_allowed(creds: Dict[str, Any]) -> None:
+    if creds.get("is_mock") and not mock_allowed():
+        from fastapi import HTTPException
+        raise HTTPException(status_code=503, detail="Online payments are not configured. Please try again later.")
+
+
 def verify_signature(order_id: str, payment_id: str, signature: str, secret: str) -> bool:
     """Timing-safe HMAC-SHA256 check of `order_id|payment_id`."""
     expected = hmac.new(

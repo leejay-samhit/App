@@ -214,7 +214,7 @@ export function RazorpayWebViewModal({
         </View>
         {html ? (
           <WebView
-            originWhitelist={["*"]}
+            originWhitelist={["https://*", "about:*"]}
             source={{ html }}
             onMessage={(e) => onMessage(e.nativeEvent.data)}
             javaScriptEnabled

@@ -12,6 +12,7 @@ import { Stack, useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, spacing, radii, formatINR } from "../../src/theme";
 import { DPHeader, DPTabBar, DPEmpty, useDPSwipe } from "../../src/delivery-ui";
+import { useSecureScreen } from "../../src/use-secure-screen";
 
 const LABELS: Record<string, string> = {
   dp_delivery_commission: "Delivery earning",
@@ -24,6 +25,7 @@ const LABELS: Record<string, string> = {
 };
 
 export default function DeliveryWallet() {
+  useSecureScreen();
   const swipe = useDPSwipe();
   const router = useRouter();
   const [w, setW] = useState<any>(null);

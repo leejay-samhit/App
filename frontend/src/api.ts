@@ -1,5 +1,6 @@
 import axios, { AxiosError, AxiosRequestConfig } from "axios";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { router } from "expo-router";
 
@@ -38,6 +39,44 @@ export function resolveImageUrl(url?: unknown): string {
 const ACCESS_KEY  = "auth_token";
 const REFRESH_KEY = "auth_refresh_token";
 
+// ────────────────── TOKEN STORAGE (Jun 2027 security hardening) ──────────────────
+// Access + refresh tokens live in SecureStore on Android/iOS (Android Keystore-
+// backed encryption), never in AsyncStorage. Web keeps AsyncStorage (no
+// keystore in a browser). Tokens that older builds left in AsyncStorage are
+// DELETED, not migrated — the owner chose to sign everyone out once.
+const SECURE = Platform.OS !== "web";
+const _mem: Record<string, string | null | undefined> = {};
+let _legacyCleared = false;
+
+async function _clearLegacy() {
+  if (!SECURE || _legacyCleared) return;
+  _legacyCleared = true;
+  try { await AsyncStorage.multiRemove([ACCESS_KEY, REFRESH_KEY]); } catch { /* ignore */ }
+}
+
+async function tokenGet(key: string): Promise<string | null> {
+  if (_mem[key] !== undefined) return _mem[key] ?? null;
+  let v: string | null = null;
+  if (SECURE) {
+    await _clearLegacy();
+    try { v = await SecureStore.getItemAsync(key); } catch { v = null; }
+  } else {
+    v = await AsyncStorage.getItem(key);
+  }
+  _mem[key] = v;
+  return v;
+}
+
+async function tokenSet(key: string, value: string | null): Promise<void> {
+  _mem[key] = value;
+  if (SECURE) {
+    await _clearLegacy();
+    if (value) await SecureStore.setItemAsync(key, value);
+    else await SecureStore.deleteItemAsync(key).catch(() => {});
+  } else if (value) await AsyncStorage.setItem(key, value);
+  else await AsyncStorage.removeItem(key);
+}
+
 export const api = axios.create({
   baseURL: `${BASE_URL}/api`,
   // Dec 2026 — Bumped from 20s → 60s so vendor uploads with several
@@ -50,7 +89,7 @@ export const api = axios.create({
 // ────────────────── REQUEST INTERCEPTOR ──────────────────
 // Adds the bearer token (if any) and the device fingerprint to every call.
 api.interceptors.request.use(async (config) => {
-  const token = await AsyncStorage.getItem(ACCESS_KEY);
+  const token = await tokenGet(ACCESS_KEY);
   if (token) {
     config.headers = config.headers || {};
     (config.headers as any).Authorization = `Bearer ${token}`;
@@ -118,7 +157,7 @@ const _emitSessionInvalidated = (reason: "session_revoked" | "refresh_failed" | 
 };
 
 async function _refreshAccessToken(): Promise<string | null> {
-  const refreshToken = await AsyncStorage.getItem(REFRESH_KEY);
+  const refreshToken = await tokenGet(REFRESH_KEY);
   if (!refreshToken) return null;
   try {
     // Bare axios — DON'T go through `api` (would loop on its own interceptor).
@@ -127,8 +166,8 @@ async function _refreshAccessToken(): Promise<string | null> {
     }, { timeout: 15000 });
     const data: any = resp.data || {};
     if (!data.token || !data.refresh_token) return null;
-    await AsyncStorage.setItem(ACCESS_KEY, data.token);
-    await AsyncStorage.setItem(REFRESH_KEY, data.refresh_token);
+    await tokenSet(ACCESS_KEY, data.token);
+    await tokenSet(REFRESH_KEY, data.refresh_token);
     // Keep the fingerprint-login cache in step with the rotation. Without
     // this the SecureStore copy went stale within 15 minutes and the next
     // fingerprint unlock fell back to "please login with password once"
@@ -143,8 +182,8 @@ async function _refreshAccessToken(): Promise<string | null> {
     const detail = e?.response?.data?.detail;
     if (detail === "session_revoked" || detail === "refresh_expired" || detail === "refresh_invalid") {
       // Refresh token itself is dead — wipe local state.
-      await AsyncStorage.removeItem(ACCESS_KEY);
-      await AsyncStorage.removeItem(REFRESH_KEY);
+      await tokenSet(ACCESS_KEY, null);
+      await tokenSet(REFRESH_KEY, null);
       _emitSessionInvalidated(detail === "session_revoked" ? "session_revoked" : "refresh_failed");
     }
     return null;
@@ -181,8 +220,8 @@ api.interceptors.response.use(
       // session; the rest just reject.
       if (!_blockedHandled) {
         _blockedHandled = true;
-        await AsyncStorage.removeItem(ACCESS_KEY);
-        await AsyncStorage.removeItem(REFRESH_KEY);
+        await tokenSet(ACCESS_KEY, null);
+        await tokenSet(REFRESH_KEY, null);
         _emitSessionInvalidated("account_blocked");
       }
       return Promise.reject(error);
@@ -190,8 +229,8 @@ api.interceptors.response.use(
 
     if (status === 401 && detail === "session_revoked") {
       // Definitive kick: clear tokens and notify UI.
-      await AsyncStorage.removeItem(ACCESS_KEY);
-      await AsyncStorage.removeItem(REFRESH_KEY);
+      await tokenSet(ACCESS_KEY, null);
+      await tokenSet(REFRESH_KEY, null);
       _emitSessionInvalidated("session_revoked");
       return Promise.reject(error);
     }
@@ -273,13 +312,13 @@ export const setAuthToken = async (token: string | null) => {
   if (token) {
     // A fresh sign-in re-arms the blocked-account handler.
     _blockedHandled = false;
-    await AsyncStorage.setItem(ACCESS_KEY, token);
-  } else await AsyncStorage.removeItem(ACCESS_KEY);
+    await tokenSet(ACCESS_KEY, token);
+  } else await tokenSet(ACCESS_KEY, null);
 };
 
 export const setRefreshToken = async (token: string | null) => {
-  if (token) await AsyncStorage.setItem(REFRESH_KEY, token);
-  else await AsyncStorage.removeItem(REFRESH_KEY);
+  if (token) await tokenSet(REFRESH_KEY, token);
+  else await tokenSet(REFRESH_KEY, null);
 };
 
 export const setSessionTokens = async (
@@ -290,8 +329,8 @@ export const setSessionTokens = async (
   await setRefreshToken(refreshToken);
 };
 
-export const getAuthToken = async () => AsyncStorage.getItem(ACCESS_KEY);
-export const getRefreshToken = async () => AsyncStorage.getItem(REFRESH_KEY);
+export const getAuthToken = async () => tokenGet(ACCESS_KEY);
+export const getRefreshToken = async () => tokenGet(REFRESH_KEY);
 
 export const formatApiError = (e: any): string => {
   // Dec 2026 — Friendly, informative messages when a request DOES

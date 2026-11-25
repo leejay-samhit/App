@@ -18,6 +18,7 @@ Nothing in here moves money — it only decides the rates the money engines
 `server._credit_no_ref_signup_to_admin`) read when they do.
 """
 from __future__ import annotations
+import re
 
 from typing import Any, Dict, List, Optional
 
@@ -238,7 +239,7 @@ async def payout_structure_vendors(
 
     query: Dict[str, Any] = {"$or": [{"is_vendor": True}, {"is_vendor_approved": True}]}
     if q and q.strip():
-        rx = {"$regex": q.strip(), "$options": "i"}
+        rx = {"$regex": re.escape(q.strip()[:80]), "$options": "i"}
         query = {"$and": [query, {"$or": [
             {"name": rx}, {"vendor_business_name": rx}, {"email": rx}, {"store_pincode": rx},
         ]}]}

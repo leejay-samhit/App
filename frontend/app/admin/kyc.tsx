@@ -9,6 +9,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { useTabSwipe } from "../../src/use-swipe-pager";
+import { useSecureScreen } from "../../src/use-secure-screen";
 
 type KYCUser = {
   id: string;
@@ -34,6 +35,7 @@ type KYCDetail = KYCUser & {
 };
 
 export default function AdminKYC() {
+  useSecureScreen();
   const router = useRouter();
   const [items, setItems] = useState<KYCUser[]>([]);
   const [loading, setLoading] = useState(true);

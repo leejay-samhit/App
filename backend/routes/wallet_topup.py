@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from core.db import db
 from core.razorpay import (
+    assert_mock_allowed,
     create_order, fetch_order_payments, fetch_payment, get_creds, verify_signature,
 )
 from core.security import get_current_user
@@ -270,6 +271,7 @@ async def verify_topup(payload: VerifyTopup, user: Dict[str, Any] = Depends(get_
 
     amount = round(float(attempt["amount"]), 2)
     creds = await get_creds()
+    assert_mock_allowed(creds)
     if not creds["is_mock"]:
         if not verify_signature(
             attempt["razorpay_order_id"],
@@ -290,7 +292,7 @@ async def verify_topup(payload: VerifyTopup, user: Dict[str, Any] = Depends(get_
             if status not in ("captured", "authorized"):
                 raise HTTPException(status_code=400, detail=f"Payment is not captured (status: {status})")
             expected_paise = int(round(amount * 100))
-            if int(rzp.get("amount") or 0) not in (0, expected_paise):
+            if int(rzp.get("amount") or 0) != expected_paise:
                 raise HTTPException(status_code=400, detail="Payment amount does not match the top-up")
 
     return await _credit_topup(user, attempt, payload.razorpay_payment_id, payload.razorpay_signature)
@@ -343,6 +345,7 @@ async def recover_topup(payload: RecoverTopup, user: Dict[str, Any] = Depends(ge
         }
 
     creds = await get_creds()
+    assert_mock_allowed(creds)
     if creds["is_mock"]:
         # Test mode has no gateway to ask; the attempt itself is the proof.
         return await _credit_topup(
@@ -358,7 +361,7 @@ async def recover_topup(payload: RecoverTopup, user: Dict[str, Any] = Depends(ge
     if not paid and payload.razorpay_payment_id:
         one = await fetch_payment(payload.razorpay_payment_id, creds)
         if one and (one.get("status") or "").lower() in ("captured", "authorized"):
-            if one.get("order_id") in (None, attempt["razorpay_order_id"]):
+            if one.get("order_id") == attempt["razorpay_order_id"]:
                 paid = one
     if not paid:
         raise HTTPException(
@@ -368,6 +371,6 @@ async def recover_topup(payload: RecoverTopup, user: Dict[str, Any] = Depends(ge
                    "nothing has been lost.",
         )
     expected_paise = int(round(float(attempt["amount"]) * 100))
-    if int(paid.get("amount") or 0) not in (0, expected_paise):
+    if int(paid.get("amount") or 0) != expected_paise:
         raise HTTPException(status_code=400, detail="The captured amount does not match this top-up")
     return await _credit_topup(user, attempt, str(paid.get("id") or ""))

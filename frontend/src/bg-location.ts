@@ -31,6 +31,7 @@
 
 import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getAuthToken } from "./api";
 import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";
 
@@ -75,7 +76,7 @@ if (Platform.OS !== "web" && !TaskManager.isTaskDefined(TASK_NAME)) {
         }));
       } catch { /* non-fatal */ }
 
-      const token = await AsyncStorage.getItem("auth_token");
+      const token = await getAuthToken();
       if (!token) return; // logged out — bail; we'll be unregistered soon
 
       const base = process.env.EXPO_PUBLIC_BACKEND_URL;
@@ -209,7 +210,7 @@ export async function pushLocationNow(): Promise<boolean> {
     const pos = await Location.getCurrentPositionAsync({
       accuracy: Location.Accuracy.Balanced,
     });
-    const token = await AsyncStorage.getItem("auth_token");
+    const token = await getAuthToken();
     const base = process.env.EXPO_PUBLIC_BACKEND_URL;
     if (!token || !base) return false;
     const res = await fetch(`${base}/api/service/me/location`, {

@@ -14,6 +14,7 @@ Endpoints:
   GET    /api/products/{id}/reviews           list reviews + aggregate
 """
 from __future__ import annotations
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -44,8 +45,8 @@ async def brand_suggest(q: Optional[str] = Query(""), _: Dict[str, Any] = Depend
     structured attrs_brand field) so the admin can pick or type a new one."""
     pipeline = [
         {"$match": {"$or": [
-            {"brand": {"$regex": q, "$options": "i"}},
-            {"attrs_brand": {"$regex": q, "$options": "i"}},
+            {"brand": {"$regex": re.escape(q[:80]), "$options": "i"}},
+            {"attrs_brand": {"$regex": re.escape(q[:80]), "$options": "i"}},
         ]}} if q else {"$match": {}},
         {"$project": {"brands": {"$concatArrays": [[{"$ifNull": ["$brand", ""]}], [{"$ifNull": ["$attrs_brand", ""]}]]}}},
         {"$unwind": "$brands"},

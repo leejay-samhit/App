@@ -1,0 +1,46 @@
+{
+  "summary": "Security-hardening regression (web preview 390x844 + backend). Backend: test_iter132_security.py + test_iter130_sim_device_binding.py = 43/43 pass; new public-URL suite test_iter133_token_refresh_public.py 13/13 pass (login, refresh rotation, new tokens work, old access token -> 401 session_revoked, old refresh within grace window -> 200 current session by design, garbage refresh 401, admin user search with '(a+', '[', '*', 'a\\\\', '.*', '$where' all 200, admin withdrawals/kyc 200, topup config is_mock=true). Frontend: buyer email login works, session persists after reload, logout clears tokens and routes to /login, re-login works. Wallet tab, /wallet-topup, /kyc, /extra-docs, /checkout (with product in cart), /vendor/apply, /vendor/request-edit, /delivery/wallet all render with zero page errors (useSecureScreen is a no-op on web). /payment redirects buyer to /verify-mobile (pre-existing mobile gate). Mock ₹100 top-up succeeds ('₹100 added. New balance ₹3,500.'). Admin: Users search with '(a+' and '[' returns empty list with no 5xx, Payouts and KYC screens open. SecureStore / FLAG_SECURE behaviour NOT verifiable on web (needs native build).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/wallet/topup/recover", "issue": "Live-mode amount check `int(paid.get('amount') or 0) not in (0, expected_paise)` still accepts a payment that has amount 0 or no amount, and a single fetch_payment result with order_id None is accepted. Not exact-match like verify. Reference: backend/routes/wallet_topup.py:364,374"},
+      {"endpoint": "POST /api/wallet/topup/recover (mock mode)", "issue": "In mock mode recover credits the newest created/abandoned attempt with no proof. testbuyer has 8 old abandoned attempts (₹111/₹123, Sep-2026), so tapping 'Recover payment' in dev would mint ~₹936. This is dev-only now that ALLOW_MOCK_PAYMENTS gates it; just keep that flag off outside preview."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "wallet-topup balance card", "issue": "After a successful top-up the success banner shows 'New balance ₹3,500', but the WALLET BALANCE card still shows ₹3,400. pay() calls auth refresh() but never re-runs load() / setConfig. Reference: frontend/app/wallet-topup.tsx:225-227", "testID": "topup-balance", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {"component": "useSecureScreen in tab screen", "issue": "useSecureScreen uses useEffect (mount/unmount). The Wallet tab (app/(tabs)/wallet.tsx:48) stays mounted after the user switches tabs, so once Wallet has been opened, screenshots stay blocked across the whole app on native until logout. The same happens for any secure stack screen that stays mounted underneath pushed screens. Use useFocusEffect or useIsFocused so blocking only applies while the screen is focused. Reference: frontend/src/use-secure-screen.ts:14"}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter132_security.py",
+    "/app/backend/tests/test_iter130_sim_device_binding.py",
+    "/app/backend/tests/test_iter133_token_refresh_public.py",
+    "/app/test_reports/pytest/pytest_iter126.xml",
+    "/app/test_reports/pytest/pytest_iter133.xml"
+  ],
+  "action_items": [
+    "LOW: In use-secure-screen.ts, switch to useFocusEffect (expo-router) so the Wallet tab and other screens that stay mounted don't keep FLAG_SECURE on across the app.",
+    "LOW: Reload the top-up config/balance after a successful verify in wallet-topup.tsx so the balance card matches the success banner.",
+    "LOW: Make the recover endpoint's amount check exact (reject a missing or 0 amount) and require order_id to match, the same as verify.",
+    "Native build needed to check SecureStore token storage, the one-time sign-out of legacy AsyncStorage tokens, FLAG_SECURE, and Razorpay WebView UPI intents under the new originWhitelist. Non-https schemes like upi:// and intent:// are now handed to Linking."
+  ],
+  "critical_code_review_comments": [
+    "api.ts token storage looks correct: in-memory cache, SecureStore on native, AsyncStorage on web, legacy keys deleted once. tokenSet updates _mem before the async write, so the interceptor never reads stale values.",
+    "All 11 screens call useSecureScreen() on the first line of the component, before any early return, so the rules of hooks are respected. A unique key per instance means stacked secure screens don't unblock each other.",
+    "admin/transactions.tsx:476 and admin/system-wallet.tsx:1052 still use originWhitelist ['*'] for local invoice HTML. Low risk because the HTML is static, but it is inconsistent with the hardening.",
+    "Refresh grace path: reusing an old refresh token within ROTATION_GRACE_SECONDS returns the current session. This is by design (owner rule), but it means a stolen refresh token can be replayed during that window."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter133_token_refresh_public.py (new test file only)"],
+  "success_rate": {"backend": "100% (56/56)", "frontend": "100% of requested flows (1 low-priority UI staleness bug)"},
+  "seed_data_creation": "One mock ₹100 wallet top-up credited to testbuyer@test.com (attempt c5203546-1c1e-4640-84fb-caca94b0cde8, balance 3400 -> 3500). Left in place because the review request asked for this flow and editing the ledger by hand is risky. The PERFTEST Product 00001 cart row was added and then removed (cart is empty again).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The browser tool rewrites screenshot paths that contain f-string expressions, so use static filenames. On web, buyer login lands on /verify-mobile; tap verify-mobile-skip. /payment redirects to /verify-mobile for testbuyer, which has no linked mobile. Admin user search: the testID prefix 'admin-user-' also matches the 'admin-user-new' button, so count minus 1 = number of rows. Logout testID is profile-logout.",
+  "rca_of_issue": ""
+}

@@ -14,10 +14,12 @@ import { useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { LocationPicker, LocationValue } from "../../src/LocationPicker";
+import { useSecureScreen } from "../../src/use-secure-screen";
 
 type MyStatus = { user?: any; application?: any };
 
 export default function VendorRequestEdit() {
+  useSecureScreen();
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);

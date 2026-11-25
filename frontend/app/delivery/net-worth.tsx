@@ -377,7 +377,7 @@ export default function DeliveryNetWorth() {
         <SafeAreaView style={{ flex: 1, backgroundColor: "#fff" }}>
           {rzpHtml ? (
             <WebView
-              originWhitelist={["*"]}
+              originWhitelist={["https://*", "about:*"]}
               source={{ html: rzpHtml }}
               onMessage={(e) => onRzpMessage(e.nativeEvent.data)}
               javaScriptEnabled

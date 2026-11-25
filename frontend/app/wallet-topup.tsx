@@ -22,6 +22,7 @@ import { useBranding } from "../src/branding";
 import { colors, radii, spacing, formatINR } from "../src/theme";
 import { GradientCard } from "../src/gradient-card";
 import { openRazorpayCheckout, buildRazorpayHtml, RazorpayResult } from "../src/razorpay";
+import { useSecureScreen } from "../src/use-secure-screen";
 
 type TopupConfig = {
   min_amount: number;
@@ -34,6 +35,7 @@ type TopupConfig = {
 };
 
 export default function WalletTopupScreen() {
+  useSecureScreen();
   const router = useRouter();
   const { user, refresh } = useAuth();
   const { app_name } = useBranding();
@@ -387,7 +389,7 @@ export default function WalletTopupScreen() {
           </View>
           {rzpHtml ? (
             <WebView
-              originWhitelist={["*"]}
+              originWhitelist={["https://*", "about:*"]}
               source={{ html: rzpHtml }}
               onMessage={(e) => onRzpMessage(e.nativeEvent.data)}
               javaScriptEnabled

@@ -12,6 +12,7 @@ import {
   fetchOnboardingTerms, buildAcceptedTerms,
   VENDOR_TERMS_FALLBACK, OnboardingTermsBlock,
 } from "../../src/onboardingTerms";
+import { useSecureScreen } from "../../src/use-secure-screen";
 
 type VendorStatus = {
   is_vendor: boolean;
@@ -21,6 +22,7 @@ type VendorStatus = {
 };
 
 export default function VendorApplyScreen() {
+  useSecureScreen();
   const router = useRouter();
   const { user } = useAuth();
   const [info, setInfo] = useState<VendorStatus | null>(null);

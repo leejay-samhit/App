@@ -3252,3 +3252,8 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - Chat writes gated only when admin `enforce_comm` is ON (default OFF). require_both now enforced.
 - Tests: iter130 14/14, iter131 15/15, iter127-129 38/38 (simulated SMS + SIM readings).
 - SIMBIND-CRITICAL-001: backend logic passes; physical NOT PROVEN (device-reported SIM evidence). Full report: memory/SIM_DEVICE_BINDING_REPORT.md
+
+## Jun 2027 — Security audit & hardening (dev only)
+- Tokens → SecureStore on native (everyone signed out once); allowBackup=false; screenshot blocking (focus-scoped) on wallet/KYC/bank/payment screens; payment WebViews https-only.
+- Mock payment settlement now requires ALLOW_MOCK_PAYMENTS=true (default OFF); exact Razorpay amount/order match; regex inputs escaped; backend deps upgraded.
+- Tests: iter132 security 29/29, iter133 13/13, regressions green. Open owner actions: rotate secrets + purge .env/keystore from git, prod mock flag, admin password reveal decision. Report: memory/SECURITY_AUDIT_2027-06.md

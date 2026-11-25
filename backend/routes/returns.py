@@ -4,6 +4,7 @@ Customer requests, seller reviews, money moves, stock comes back. All maths
 lives in `core/returns.py`; these endpoints only authorise and call it, so
 App, Customer Web, Vendor Web and Admin Web share one calculator.
 """
+import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -224,7 +225,7 @@ async def admin_returns(
     if vendor_id:
         filt["vendor_id"] = vendor_id
     if q:
-        rx = {"$regex": q.strip(), "$options": "i"}
+        rx = {"$regex": re.escape(q.strip()[:80]), "$options": "i"}
         filt["$or"] = [
             {"return_number": rx}, {"order_number": rx},
             {"customer_email": rx}, {"vendor_name": rx},

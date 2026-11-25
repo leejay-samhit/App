@@ -5,6 +5,7 @@ ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
 import os
+import re as _re_mod
 import logging
 import asyncio
 import re
@@ -1116,8 +1117,8 @@ MAX_PAYMENT_ATTEMPTS = 3
 # is simulated, so the client signs its own callback and the backend has no
 # real signature to verify. Allowed in preview, must be switched off (or made
 # irrelevant by adding live Razorpay keys) before taking real money.
-ALLOW_MOCK_PAYMENTS = (os.environ.get("ALLOW_MOCK_PAYMENTS", "true").strip().lower()
-                       not in ("0", "false", "no", "off"))
+from core.razorpay import mock_allowed as _mock_allowed  # noqa: E402
+ALLOW_MOCK_PAYMENTS = _mock_allowed()
 
 
 async def get_razorpay_creds() -> Dict[str, Any]:
@@ -2554,7 +2555,7 @@ async def admin_list_products(
     if vendor_id:
         prod_query["vendor_id"] = vendor_id
     elif vendor_q:
-        rx = {"$regex": vendor_q.strip(), "$options": "i"}
+        rx = {"$regex": _re_mod.escape(vendor_q.strip()[:80]), "$options": "i"}
         vend_ids = [
             v["id"] async for v in db.users.find(
                 {"$or": [{"name": rx}, {"vendor_business_name": rx}, {"email": rx}]},
@@ -2673,7 +2674,7 @@ async def admin_list_vendors(q: Optional[str] = None, _: Dict[str, Any] = Depend
         ],
     }
     if q:
-        rx = {"$regex": q.strip(), "$options": "i"}
+        rx = {"$regex": _re_mod.escape(q.strip()[:80]), "$options": "i"}
         query = {
             "$and": [
                 query,
@@ -5155,7 +5156,7 @@ async def admin_list_approved_registrations(
         else:
             raise HTTPException(status_code=400, detail="Invalid role filter")
     if search:
-        s = search.strip()
+        s = _re_mod.escape(search.strip()[:80])
         q["$or"] = [
             {"email": {"$regex": s, "$options": "i"}},
             {"name": {"$regex": s, "$options": "i"}},
@@ -5373,7 +5374,7 @@ async def admin_list_rejected_registrations(
             raise HTTPException(status_code=400, detail="Invalid category")
         q["category"] = category
     if search:
-        s = search.strip()
+        s = _re_mod.escape(search.strip()[:80])
         q["$or"] = [
             {"email": {"$regex": s, "$options": "i"}},
             {"name": {"$regex": s, "$options": "i"}},

@@ -17,6 +17,7 @@ Endpoints mounted under /api by server.py:
   GET    /admin/tickets/export             — admin CSV export
 """
 from __future__ import annotations
+import re
 
 import uuid
 from typing import Any, Dict, List, Optional
@@ -576,7 +577,7 @@ async def admin_list_tickets(
         else:
             query["assigned_to"] = assigned_to
     if q:
-        regex = {"$regex": q.strip(), "$options": "i"}
+        regex = {"$regex": re.escape(q.strip()[:80]), "$options": "i"}
         query["$or"] = [
             {"subject": regex},
             {"user_email": regex},

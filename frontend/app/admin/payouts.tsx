@@ -8,6 +8,7 @@ import { api, formatApiError } from "../../src/api";
 import { useInfiniteList } from "../../src/use-infinite-list";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { useTabSwipe } from "../../src/use-swipe-pager";
+import { useSecureScreen } from "../../src/use-secure-screen";
 
 type Withdrawal = {
   id: string;
@@ -36,6 +37,7 @@ type Digest = {
 };
 
 export default function AdminPayouts() {
+  useSecureScreen();
   // Allow `?tab=pending|processing|success|rejected` so the Admin → Users
   // tiles (Withdrawal Pending, Settled) can deep-link straight into the
   // correct list without an extra tap.

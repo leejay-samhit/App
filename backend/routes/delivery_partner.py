@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 
 from core import bank, shop_money
 from core.db import db
-from core.razorpay import create_order, get_creds, verify_signature
+from core.razorpay import assert_mock_allowed, create_order, get_creds, verify_signature
 from core.security import get_current_user, require_admin, require_admin_role
 from core.utils import audit_log as _audit_log, now_utc
 
@@ -1200,6 +1200,7 @@ async def dp_remit_verify(body: RemitVerify, dp: Dict[str, Any] = Depends(requir
     if remit["status"] == "paid":
         return {"ok": True, "already_verified": True, "amount": remit["amount"]}
     creds = await get_creds()
+    assert_mock_allowed(creds)
     if not creds["is_mock"] and not verify_signature(
         remit["razorpay_order_id"], body.razorpay_payment_id,
         body.razorpay_signature, creds["key_secret"],

@@ -24,12 +24,14 @@ import CodUnavailableNote from "../src/cod-unavailable-note";
 import CodPrepaySheet, { type CodBlockedItem } from "../src/cod-prepay-sheet";
 import { useDeliveryLocation } from "../src/use-delivery-location";
 import { openRazorpayCheckout, buildRazorpayHtml, RazorpayResult } from "../src/razorpay";
+import { useSecureScreen } from "../src/use-secure-screen";
 
 type CartItem = { id: string; product_id: string; qty: number; product: { name: string; price: number; image_url: string; vendor_id?: string | null; vendor_name?: string | null }; line_total: number };
 
 const ADDRESS_KEY = "@checkout-address-v1";
 
 export default function CheckoutScreen() {
+  useSecureScreen();
   const moneyCfg = useShopMoneyConfig();
   const router = useRouter();
   const { user } = useAuth();
@@ -1067,7 +1069,7 @@ export default function CheckoutScreen() {
           </View>
           {rzpHtml ? (
             <WebView
-              originWhitelist={["*"]}
+              originWhitelist={["https://*", "about:*"]}
               source={{ html: rzpHtml }}
               onMessage={(e) => handleRzpMessage(e.nativeEvent.data)}
               javaScriptEnabled

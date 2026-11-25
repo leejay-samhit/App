@@ -87,3 +87,11 @@ credentials.json
 .env
 .env.*
 *.env
+
+# Security (Jun 2027): signing material and EAS credentials must never be tracked
+*.jks
+*.keystore
+frontend/credentials.json
+
+# Metro bundler cache (build artefact, never source)
+frontend/.metro-cache/

@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from core.db import db
-from core.razorpay import create_order, fetch_payment, get_creds, verify_signature
+from core.razorpay import assert_mock_allowed, create_order, fetch_payment, get_creds, verify_signature
 from core.security import get_current_user
 from core.utils import now_utc, get_settings
 from core.delivery_charges import compute_cart_delivery
@@ -449,6 +449,7 @@ async def verify_recharge_payment(
         raise HTTPException(status_code=400, detail="Missing Razorpay payment id")
 
     creds = await get_creds()
+    assert_mock_allowed(creds)
     if not creds["is_mock"]:
         if not verify_signature(
             attempt["razorpay_order_id"], payload.razorpay_payment_id,
@@ -465,7 +466,7 @@ async def verify_recharge_payment(
             if status not in ("captured", "authorized"):
                 raise HTTPException(status_code=400, detail=f"Payment is not captured (status: {status})")
             expected_paise = int(round(attempt["amount"] * 100))
-            if int(rzp.get("amount") or 0) not in (0, expected_paise):
+            if int(rzp.get("amount") or 0) != expected_paise:
                 raise HTTPException(status_code=400, detail="Payment amount does not match the plan")
 
     # Jun-2026 — a wallet + UPI split pays its wallet slice here, once the
@@ -608,6 +609,7 @@ async def verify_online_payment(
         raise HTTPException(status_code=400, detail="Missing Razorpay payment id")
 
     creds = await get_creds()
+    assert_mock_allowed(creds)
     if not creds["is_mock"]:
         if not verify_signature(
             attempt["razorpay_order_id"],
@@ -625,7 +627,7 @@ async def verify_online_payment(
             if status not in ("captured", "authorized"):
                 raise HTTPException(status_code=400, detail=f"Payment is not captured (status: {status})")
             expected_paise = int(round(attempt["online_amount"] * 100))
-            if int(rzp.get("amount") or 0) not in (0, expected_paise):
+            if int(rzp.get("amount") or 0) != expected_paise:
                 raise HTTPException(status_code=400, detail="Payment amount does not match the order")
     elif not payload.razorpay_payment_id:
         raise HTTPException(status_code=400, detail="Missing Razorpay payment id")

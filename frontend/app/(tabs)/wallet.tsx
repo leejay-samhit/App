@@ -23,6 +23,7 @@ import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { GradientCard } from "../../src/gradient-card";
 import { downloadInvoicePdf, fetchInvoiceHtml } from "../../src/invoices";
 import { useBackToInitialTab } from "../../src/use-double-tap-exit";
+import { useSecureScreen } from "../../src/use-secure-screen";
 
 type Withdrawal = {
   id: string;
@@ -44,6 +45,7 @@ type Txn = {
 };
 
 export default function WalletScreen() {
+  useSecureScreen();
   useBackToInitialTab();
   const router = useRouter();
   const { user, refresh } = useAuth();
@@ -637,7 +639,7 @@ export default function WalletScreen() {
               </View>
             ) : (
               <WebView
-                originWhitelist={["*"]}
+                originWhitelist={["https://*", "about:*"]}
                 source={{ html: invoiceHtml }}
                 style={{ flex: 1, backgroundColor: "#fff" }}
               />

@@ -9,6 +9,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../src/api";
 import { colors, radii, spacing } from "../src/theme";
 import { pickFromLibrary, takePhoto } from "../src/imagePick";
+import { useSecureScreen } from "../src/use-secure-screen";
 
 type KYC = {
   status: "none" | "pending" | "approved" | "rejected";
@@ -49,6 +50,7 @@ const SLOTS: Slot[] = [
 ];
 
 export default function UserKYC() {
+  useSecureScreen();
   const router = useRouter();
   const [data, setData] = useState<KYC | null>(null);
   const [loading, setLoading] = useState(true);

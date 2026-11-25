@@ -150,7 +150,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     (async () => {
-      const token = await AsyncStorage.getItem("auth_token");
+      const token = await getAuthToken();
       if (!token) {
         setUser(null);
         setBootstrapped(true);
