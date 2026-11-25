@@ -8235,6 +8235,19 @@ async def _background_init():
             await db.deleted_user_archives.create_index("user_id")
         except Exception as _bidx_err:
             logger.warning(f"backup index setup failed: {_bidx_err}")
+        # ---- SMS gateway (Jun-2027) ----
+        # `event_id` MUST be unique: it is the replay guard for forwarded SMS.
+        try:
+            await db.sms_gateway_events.create_index("event_id", unique=True, name="uniq_sms_event")
+            await db.sms_gateway_events.create_index("received_at")
+            await db.sms_gateway_challenges.create_index(
+                [("mobile", 1), ("challenge_hash", 1)], name="ix_sms_challenge_lookup",
+            )
+            await db.sms_gateway_challenges.create_index([("user_id", 1), ("created_at", -1)])
+            await db.sms_gateway_messages.create_index("sms_id", unique=True, name="uniq_sms_id")
+            await db.sms_gateway_log.create_index("at")
+        except Exception as _sidx_err:
+            logger.warning(f"sms gateway index setup failed: {_sidx_err}")
         # ---- Idempotency safety-net partial-unique indexes ----
         # Oct-2026 — these are a SAFETY NET for legacy rows written before
         # `idempotency_key` existed. Any row that carries an idempotency_key
@@ -11627,6 +11640,9 @@ app.include_router(subscription_router.router, prefix="/api")
 
 from routes import otp_auth as otp_auth_router  # noqa: E402
 app.include_router(otp_auth_router.router, prefix="/api")
+
+from routes import sms_gateway as sms_gateway_router  # noqa: E402
+app.include_router(sms_gateway_router.router, prefix="/api")
 
 
 # ============================================================

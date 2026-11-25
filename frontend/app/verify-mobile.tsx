@@ -12,12 +12,18 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { MobileOtpCard } from "../src/mobile-otp-card";
+import { SmsVerifyCard, fetchVerificationMethods } from "../src/sms-verify-card";
 import { useAuth } from "../src/auth";
 import { colors, radii, spacing } from "../src/theme";
 
 export default function VerifyMobileScreen() {
   const router = useRouter();
   const { user, refresh } = useAuth();
+  const [methods, setMethods] = React.useState({
+    whatsappAvailable: true, smsAvailable: false, smsPolicy: "fallback" as "fallback" | "always",
+  });
+  const [typedMobile, setTypedMobile] = React.useState("");
+  React.useEffect(() => { fetchVerificationMethods().then(setMethods); }, []);
 
   useEffect(() => {
     // Already verified (or arrived by a stale link) — don't make them repeat it.
@@ -40,11 +46,22 @@ export default function VerifyMobileScreen() {
 
         <MobileOtpCard
           mode="gate"
+          onMobileChange={setTypedMobile}
           onVerified={async () => {
             await refresh();
             router.replace("/(tabs)/shop");
           }}
         />
+
+        {methods.smsAvailable && (methods.smsPolicy === "always" || !methods.whatsappAvailable) ? (
+          <SmsVerifyCard
+            mobile={typedMobile}
+            onVerified={async () => {
+              await refresh();
+              router.replace("/(tabs)/shop");
+            }}
+          />
+        ) : null}
 
         <View style={styles.reassure}>
           <Feather name="shield" size={14} color={colors.success} />

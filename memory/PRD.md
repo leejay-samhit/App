@@ -3200,3 +3200,21 @@ longer suppress that person's chat notifications forever.
 Verified across testing-agent iterations 121 and 122 (36/36 and 18/18 backend,
 plus frontend runs), with the transaction count (2,827) and wallet total
 (₹287,525.91) identical before and after every run.
+
+
+## SMS Gateway (Android phone) — Jun 2027, development/testing only
+- Provider: Android SMS Gateway API (sms-gateway-api-simpapp), documented contract followed exactly.
+- Incoming customer-originated verification: app opens the SMS composer with `SC LOGIN <challenge>`,
+  the gateway phone forwards it to `POST /api/v1/sms-gateway/incoming` (X-API-Key), and ONLY that
+  authenticated webhook can set `phone_verified` (`phone_verified_method="sms_gateway"`).
+- Outgoing `POST /api_v2_sms_send` wired for admin configuration tests; `queued` is never treated
+  as delivery. Delivery states land on `GET /api/v1/sms-gateway/status` (one-shot, idempotent).
+- Independent of OTPly WhatsApp OTP: separate secrets, collections, rate limits and evidence;
+  policy `fallback` (default) or `always`; both off = verification stays locked, never bypassed.
+- Admin → More → SMS gateway: enable, SIM number, policy, auto-reply, checklist, counters, logs,
+  copyable webhook URLs, key presence only (never the key).
+- Collections: sms_gateway_challenges (hashed), sms_gateway_events (unique event_id replay guard),
+  sms_gateway_messages (unique sms_id), sms_gateway_log. No existing data touched.
+- Tests: backend/tests/test_iter127_sms_gateway.py (21 passing) + UI end-to-end screenshots.
+- Shipped DISABLED with no SIM number. Physical gateway phone + live SIM still untested — see
+  /app/memory/sms_gateway_report.md §11 and §14.

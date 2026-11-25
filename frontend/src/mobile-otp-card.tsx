@@ -24,11 +24,14 @@ type Props = {
   onVerified: (payload: any) => void;
   /** Optional name field, shown on the login flow for brand-new numbers. */
   busyLabel?: string;
+  /** Mirrors the typed number out, so an SMS-gateway card beneath this one
+   *  can verify the SAME number without asking for it twice. */
+  onMobileChange?: (mobile: string) => void;
 };
 
 const RESEND_SECONDS = 60;
 
-export function MobileOtpCard({ mode, onVerified }: Props) {
+export function MobileOtpCard({ mode, onVerified, onMobileChange }: Props) {
   const [step, setStep] = useState<"number" | "code">("number");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
@@ -53,6 +56,8 @@ export function MobileOtpCard({ mode, onVerified }: Props) {
 
   const digits = phone.replace(/\D+/g, "").slice(-10);
   const phoneValid = digits.length === 10 && /^[6-9]/.test(digits);
+
+  useEffect(() => { onMobileChange?.(digits); }, [digits, onMobileChange]);
 
   const sendCode = useCallback(async () => {
     if (!phoneValid || busy) return;

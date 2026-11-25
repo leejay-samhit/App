@@ -35,6 +35,7 @@ const ITEMS = [
   { icon: "package", label: "Orders management", route: "/admin/orders" },
   { icon: "rotate-ccw", label: "Returns · refunds · reconciliation", route: "/admin/returns" },
   { icon: "bell", label: "Push notification diagnostics", route: "/admin/push-diagnostics" },
+  { icon: "message-square", label: "SMS gateway (Android phone)", route: "/admin/sms-gateway" },
   { icon: "list", label: "Transactions", route: "/admin/transactions" },
   { icon: "file-text", label: "Admin audit log", route: "/admin/audit" },
   { icon: "sliders", label: "Payout structure (shop by shop)", route: "/admin/payout-structure" },

@@ -5,7 +5,7 @@
  * it. The account id never changes, so wallet, orders, KYC and chat history
  * all stay exactly where they are.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -24,6 +24,7 @@ import { useRouter } from "expo-router";
 import { api, formatApiError } from "../src/api";
 import { useAuth } from "../src/auth";
 import { colors, radii, spacing } from "../src/theme";
+import { SmsVerifyCard, fetchVerificationMethods } from "../src/sms-verify-card";
 
 export default function ChangeMobileScreen() {
   const router = useRouter();
@@ -33,6 +34,12 @@ export default function ChangeMobileScreen() {
   const [otp, setOtp] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // WhatsApp (OTPly) and the SMS gateway are independent mechanisms; the
+  // backend decides which of them this account may be offered.
+  const [methods, setMethods] = useState({
+    whatsappAvailable: true, smsAvailable: false, smsPolicy: "fallback" as "fallback" | "always",
+  });
+  useEffect(() => { fetchVerificationMethods().then(setMethods); }, []);
 
   const current = (user as any)?.phone || "";
 
@@ -131,6 +138,17 @@ export default function ChangeMobileScreen() {
                   <Text style={styles.primaryBtnText}>Send code on WhatsApp</Text>
                 )}
               </TouchableOpacity>
+              {methods.smsAvailable && (methods.smsPolicy === "always" || !methods.whatsappAvailable || !!error) ? (
+                <SmsVerifyCard
+                  mobile={mobile}
+                  onVerified={async () => {
+                    await refresh?.();
+                    Alert.alert("Number updated", "Your mobile number is verified.", [
+                      { text: "Done", onPress: () => router.back() },
+                    ]);
+                  }}
+                />
+              ) : null}
             </>
           ) : (
             <>
