@@ -42,6 +42,9 @@ export default function ChangeMobileScreen() {
   useEffect(() => { fetchVerificationMethods().then(setMethods); }, []);
 
   const current = (user as any)?.phone || "";
+  // BUG-003: a saved number that was never proven can now be verified as-is.
+  const needsOwnVerify = !!current && !(user as any)?.phone_verified;
+  const verifyingOwn = needsOwnVerify && mobile === current;
 
   const sendCode = async () => {
     const digits = mobile.replace(/\D/g, "").slice(-10);
@@ -104,12 +107,31 @@ export default function ChangeMobileScreen() {
               <View style={styles.verifiedPill}>
                 <Text style={styles.verifiedPillText}>VERIFIED</Text>
               </View>
+            ) : current ? (
+              <View style={[styles.verifiedPill, { backgroundColor: colors.warning }]}>
+                <Text style={styles.verifiedPillText}>NOT VERIFIED</Text>
+              </View>
             ) : null}
           </View>
 
+          {/* BUG-003 — verifying the number you ALREADY have used to be
+              impossible; now it is one tap and keeps the same number. */}
+          {needsOwnVerify && step === "number" ? (
+            <TouchableOpacity
+              onPress={() => { setMobile(current); setError(""); }}
+              style={styles.verifyOwnBtn}
+              testID="change-mobile-verify-own"
+            >
+              <Feather name="shield" size={15} color={colors.primary} />
+              <Text style={styles.verifyOwnText}>Verify this number instead of changing it</Text>
+            </TouchableOpacity>
+          ) : null}
+
           {step === "number" ? (
             <>
-              <Text style={styles.label}>New mobile number</Text>
+              <Text style={styles.label}>
+                {verifyingOwn ? "Verify your registered number" : "New mobile number"}
+              </Text>
               <View style={styles.inputRow}>
                 <Text style={styles.prefix}>+91</Text>
                 <TextInput
@@ -124,8 +146,9 @@ export default function ChangeMobileScreen() {
                 />
               </View>
               <Text style={styles.hint}>
-                We send a 6-digit code to this number on WhatsApp. Your wallet, orders and
-                chats stay on this same account.
+                {verifyingOwn
+                  ? "We send a 6-digit code to this number on WhatsApp. Your number stays the same — this only confirms it belongs to you."
+                  : "We send a 6-digit code to this number on WhatsApp. Your wallet, orders and chats stay on this same account."}
               </Text>
               {error ? <Text style={styles.error}>{error}</Text> : null}
               <TouchableOpacity
@@ -135,7 +158,9 @@ export default function ChangeMobileScreen() {
                 testID="change-mobile-send"
               >
                 {busy ? <ActivityIndicator color={colors.primaryFg} /> : (
-                  <Text style={styles.primaryBtnText}>Send code on WhatsApp</Text>
+                  <Text style={styles.primaryBtnText}>
+                    {verifyingOwn ? "Send code to verify this number" : "Send code on WhatsApp"}
+                  </Text>
                 )}
               </TouchableOpacity>
               {methods.smsAvailable && (methods.smsPolicy === "always" || !methods.whatsappAvailable || !!error) ? (
@@ -194,6 +219,12 @@ const styles = StyleSheet.create({
   },
   backBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
   headerTitle: { fontSize: 16, fontWeight: "800", color: colors.textMain },
+  verifyOwnBtn: {
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
+    minHeight: 48, borderRadius: radii.button, borderWidth: 1.5,
+    borderColor: colors.primary, marginBottom: 16,
+  },
+  verifyOwnText: { fontSize: 13.5, fontWeight: "800", color: colors.primary },
   container: { padding: spacing.screen, gap: 12 },
   currentCard: {
     flexDirection: "row", alignItems: "center", gap: 12,

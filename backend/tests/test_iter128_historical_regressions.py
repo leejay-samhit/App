@@ -173,9 +173,11 @@ def test_D2_no_membership_wording_in_customer_screens():
 
 # ───────── BUG-003 / BUG-004 — evidence for Project 2 ─────────
 
-def test_BUG003_existing_unverified_number_cannot_be_verified():
-    """A saved-but-unverified number shows NOT VERIFIED and there is no way to
-    prove it: the change-number flow refuses the number you already have."""
+def test_BUG003_existing_unverified_number_can_now_be_verified():
+    """Was: a saved-but-unverified number could never be proven, because the
+    change-number flow refused the number you already had. FIXED in iteration
+    130 — the same number is now accepted as a *verification* request. Full
+    coverage lives in test_iter130_bug003_bug004.py."""
     mobile = unique_mobile()
     email = f"test_i128_b3_{RUN}@test.com"
     r = register(email, mobile)
@@ -195,12 +197,11 @@ def test_BUG003_existing_unverified_number_cannot_be_verified():
                          json={"mobile": mobile}, timeout=60)
     EVIDENCE["BUG-003"] = (
         f"saved={mobile} phone_verified={me.get('phone_verified')} · "
-        f"POST /me/mobile/change/send-otp for the SAME number → HTTP {send.status_code}: "
-        f"{(send.json().get('detail') if send.headers.get('content-type','').startswith('application/json') else send.text)[:90]}"
+        f"POST /me/mobile/change/send-otp for the SAME number → HTTP {send.status_code} "
+        f"(was 400 'already your registered number')"
     )
-    # Reproduced: the only OTP path for your own saved number is refused.
-    assert send.status_code == 400, f"BUG-003 may be fixed — got {send.status_code}: {send.text[:200]}"
-    assert "already your registered number" in send.text.lower()
+    assert send.status_code == 200, f"BUG-003 regressed: {send.status_code} {send.text[:200]}"
+    assert send.json().get("purpose") == "verify"
 
 
 def test_BUG004_otp_login_releases_an_unverified_number_from_its_account():

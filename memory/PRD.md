@@ -3233,3 +3233,16 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - INFRA-001: snapshot retention only flagged, never freed space; explicit admin purge reclaimed
   5,056.8 MB → 304.2 MB in dev. Production needs the same action once after release.
 - Tests: tests/test_iter126..129 (7 + 21 + 11 + 6). Money constant at 2,827 txns / ₹287,525.91.
+
+
+## Round 2 (25 Nov 2026)
+- BUG-003 fixed: your own saved unverified number can now be verified (same number kept,
+  `purpose: "verify"`); BUG-004 fixed: unverified-claim release is recorded, notified and audited,
+  never silent, and verified numbers are never released.
+- Admin provider switches: OTPly ON/OFF, SMS gateway ON/OFF, require-both flag, locked state with a
+  customer-safe message. Endpoint/settings extended, no duplicate APIs.
+- Push: real device receipts + dead letter + idempotency shipped last round; delivery still blocked
+  on the relay's FCM key for Firebase project `slangcart` (sender 944605701670).
+- SIM binding remains removed; one-tap SNA researched, not implemented (no provider credentials).
+- `RECORD_AUDIO` blocked in app.json; no SMS/telephony permissions anywhere.
+- Reports: completion_report_2026-11-25.md, ops_production_cleanup.md, bug_tracker.md.

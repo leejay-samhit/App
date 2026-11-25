@@ -27,7 +27,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from core import otply
+from core import otply, sms_gateway
 from core.db import db
 from core.login_history import record_login
 from core.security import (
@@ -60,6 +60,29 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
+async def _require_otply_enabled() -> None:
+    """Honour the admin switch before a single WhatsApp code is requested.
+
+    An OFF provider must stop sending, not quietly keep working. When the SMS
+    gateway is configured the customer is pointed at it; when neither method
+    is live, verification stays LOCKED rather than being waved through.
+    """
+    if await sms_gateway.otply_allowed():
+        return
+    if await sms_gateway.is_available():
+        raise HTTPException(
+            status_code=503,
+            detail="WhatsApp codes are switched off right now. Please verify by SMS instead.",
+        )
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            "Mobile verification is temporarily unavailable. You can keep shopping — "
+            "please try verifying again later."
+        ),
+    )
+
+
 def _mask_email(email: str) -> str:
     email = (email or "").strip()
     if "@" not in email:
@@ -71,6 +94,7 @@ def _mask_email(email: str) -> str:
 
 @router.post("/auth/otp/send")
 async def send_login_otp(request: Request, payload: SendOtpRequest):
+    await _require_otply_enabled()
     try:
         return await otply.send_otp(payload.mobile, ip=_client_ip(request), purpose="login")
     except otply.OtpError as e:
@@ -113,14 +137,14 @@ async def verify_login_otp(request: Request, payload: VerifyOtpRequest):
             user.get("auth_provider") or user.get("google_id")
         )
         if never_verified and has_other_login:
-            await db.users.update_one(
-                {"id": user["id"]},
-                {"$set": {
-                    "phone": "",
-                    "phone_released_at": now_utc().isoformat(),
-                    "phone_released_reason": "claimed_by_whatsapp_otp",
-                }},
-            )
+            # BUG-004 (Jun-2027). The number is still released — an unproven
+            # number cannot outrank proven possession, and two accounts may
+            # never hold the same number — but it is no longer SILENT: the
+            # old number is kept on the record, the reason is stored, an
+            # in-app notification goes to that account, and an audit row is
+            # written. Nothing else about the account changes; it keeps its
+            # email/Google sign-in, wallet, orders, KYC and history.
+            await _release_unverified_claim(mobile, keep_user_id=None)
             user = None   # fall through to "sign in / create for this number"
     if user:
         # Keep the stored number in the normalised shape from now on.
@@ -194,6 +218,64 @@ async def verify_login_otp(request: Request, payload: VerifyOtpRequest):
     }
 
 
+async def _release_unverified_claim(mobile: str, keep_user_id: Optional[str]) -> Optional[str]:
+    """Free a number that an account only ever *typed*, leaving a trail.
+
+    BUG-004. An unverified number is a claim, not ownership, so when somebody
+    proves possession the claim has to give way — otherwise the unique index
+    rejects the proven owner. What must NOT happen is the original account
+    quietly discovering its number gone. The previous number is preserved on
+    the record, the reason and time are stored, the owner is notified in-app,
+    and an audit row is written. No other field is touched.
+    """
+    holder = await db.users.find_one(
+        {"phone": mobile, "phone_verified": {"$ne": True}},
+        {"_id": 0, "id": 1, "name": 1, "email": 1},
+    )
+    if not holder or (keep_user_id and holder["id"] == keep_user_id):
+        return None
+    ts = now_utc().isoformat()
+    await db.users.update_one(
+        {"id": holder["id"], "phone_verified": {"$ne": True}},
+        {"$set": {
+            "phone": "",
+            # Kept so support can see exactly what the account used to show.
+            "phone_released_number": mobile,
+            "phone_released_at": ts,
+            "phone_released_reason": "claimed_by_verified_owner",
+        }},
+    )
+    try:
+        await db.notifications.insert_one({
+            "id": str(uuid.uuid4()),
+            "user_id": holder["id"],
+            "title": "Your mobile number was removed",
+            "message": (
+                f"The number ending {mobile[-4:]} was never verified on your account, and its "
+                "owner has now confirmed it with a code. Please add and verify your own number "
+                "in Profile → Personal Information. Nothing else about your account changed."
+            ),
+            "type": "account",
+            "read": False,
+            "created_at": ts,
+        })
+    except Exception:
+        pass
+    try:
+        await db.audit_logs.insert_one({
+            "id": str(uuid.uuid4()),
+            "actor_id": holder["id"],
+            "action": "mobile.unverified_claim_released",
+            "entity": "user",
+            "entity_id": holder["id"],
+            "details": {"last4": mobile[-4:], "reason": "claimed_by_verified_owner"},
+            "timestamp": ts,
+        })
+    except Exception:
+        pass
+    return holder["id"]
+
+
 class CompleteProfileRequest(BaseModel):
     name: str
     email: Optional[str] = None
@@ -249,12 +331,24 @@ async def change_mobile_send(
         mobile = otply.normalise_mobile(payload.mobile)
     except otply.OtpError as e:
         raise HTTPException(status_code=e.status, detail=e.message)
-    if mobile == (user.get("phone") or ""):
+    # BUG-003 (Jun-2027). Asking for a code on the number you ALREADY hold used
+    # to be refused outright — which left anyone whose saved number was never
+    # proven permanently stuck at NOT VERIFIED, with no way out except
+    # changing to a different number. Verifying your own saved number is now
+    # the same OTP round trip; only an already-verified number is refused,
+    # because there is nothing left to prove.
+    own_number = mobile == (user.get("phone") or "")
+    if own_number and user.get("phone_verified"):
         raise HTTPException(
-            status_code=400, detail="That is already your registered number.",
+            status_code=400, detail="This number is already verified on your account.",
         )
+    # Only a VERIFIED holder blocks you. A number another account merely
+    # *typed* is an unproven claim — otherwise one stranger's typo would lock
+    # your own number away for good. Proving it releases that claim, with a
+    # notification to the other account (see _release_unverified_claim).
     clash = await db.users.find_one(
-        {"phone": mobile, "id": {"$ne": user["id"]}}, {"_id": 0, "name": 1, "email": 1},
+        {"phone": mobile, "id": {"$ne": user["id"]}, "phone_verified": True},
+        {"_id": 0, "name": 1, "email": 1},
     )
     if clash:
         raise HTTPException(
@@ -265,10 +359,15 @@ async def change_mobile_send(
                 "Sign in to that account instead."
             ),
         )
+    await _require_otply_enabled()
     try:
-        return await otply.send_otp(mobile, ip=_client_ip(request), purpose="change")
+        result = await otply.send_otp(
+            mobile, ip=_client_ip(request), purpose="verify" if own_number else "change",
+        )
     except otply.OtpError as e:
         raise HTTPException(status_code=e.status, detail=e.message)
+    # The app shows "Verify this number" vs "Change number" from this flag.
+    return {**result, "purpose": "verify" if own_number else "change"}
 
 
 @router.post("/me/mobile/change/verify")
@@ -280,16 +379,22 @@ async def change_mobile_verify(
         mobile = await otply.verify_otp(payload.mobile, payload.otp)
     except otply.OtpError as e:
         raise HTTPException(status_code=e.status, detail=e.message)
+    same_number = mobile == (user.get("phone") or "")
+    update = {
+        "phone": mobile,
+        "phone_verified": True,
+        "phone_verified_at": now_utc().isoformat(),
+        "phone_verified_method": "whatsapp_otp",
+    }
+    if not same_number:
+        update["phone_changed_at"] = now_utc().isoformat()
     try:
-        await db.users.update_one(
-            {"id": user["id"]},
-            {"$set": {
-                "phone": mobile,
-                "phone_verified": True,
-                "phone_verified_at": now_utc().isoformat(),
-                "phone_changed_at": now_utc().isoformat(),
-            }},
-        )
+        # A number proven by OTP must not sit on two accounts: claim it back
+        # from any account that only ever *typed* it (BUG-004 ordering — the
+        # claim is released and recorded BEFORE this account takes the
+        # number, so the unique index can never see two holders).
+        await _release_unverified_claim(mobile, keep_user_id=user["id"])
+        await db.users.update_one({"id": user["id"]}, {"$set": update})
     except DuplicateKeyError:
         raise HTTPException(
             status_code=409,

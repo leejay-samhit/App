@@ -156,6 +156,14 @@ def event_fingerprint(payload: Dict[str, Any]) -> str:
 # ───────────────────────────── config ─────────────────────────────
 
 DEFAULT_CONFIG: Dict[str, Any] = {
+    # WhatsApp codes (OTPly). Jun-2027: previously there was no way to turn
+    # the provider off without pulling its key out of the environment.
+    "otply_enabled": True,
+    # Dual verification: require BOTH a WhatsApp code and proven number
+    # possession before communication features open. Off by default — see the
+    # Priority-4 finding: no compliant one-tap SIM provider is wired up yet,
+    # so turning it on today would lock chat behind an SMS the customer pays for.
+    "require_both": False,
     "enabled": False,
     "sim_number": "",            # the gateway phone's own number (destination)
     # "fallback"  → only offered when the WhatsApp code cannot be used
@@ -185,6 +193,10 @@ async def save_config(patch: Dict[str, Any]) -> Dict[str, Any]:
         clean["policy"] = policy
     if "auto_reply" in patch:
         clean["auto_reply"] = bool(patch["auto_reply"])
+    if "otply_enabled" in patch:
+        clean["otply_enabled"] = bool(patch["otply_enabled"])
+    if "require_both" in patch:
+        clean["require_both"] = bool(patch["require_both"])
     if clean:
         clean["updated_at"] = now_utc().isoformat()
         await db.settings.update_one({"id": SETTINGS_ID}, {"$set": clean}, upsert=True)
@@ -198,6 +210,14 @@ async def save_config(patch: Dict[str, Any]) -> Dict[str, Any]:
             "Add the gateway phone's own number before switching the gateway on.",
         )
     return cfg
+
+
+async def otply_allowed() -> bool:
+    """Is the WhatsApp code provider switched on AND configured?"""
+    cfg = await get_config()
+    if not cfg.get("otply_enabled", True):
+        return False
+    return bool((os.environ.get("OTPLY_API_KEY") or "").strip())
 
 
 async def is_available() -> bool:

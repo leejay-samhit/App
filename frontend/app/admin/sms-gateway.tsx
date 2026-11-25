@@ -46,6 +46,8 @@ type Config = {
   verified_total: number;
   pending_total: number;
   whatsapp_otp_available: boolean;
+  otply_enabled: boolean;
+  require_both: boolean;
 };
 
 const when = (iso?: string | null) =>
@@ -239,6 +241,48 @@ export default function AdminSmsGateway() {
               Incoming SMS Forwarding also needs the API key you saved on the server — type the
               same secret there. The server never shows a saved key back to anyone.
             </Text>
+          </View>
+
+          {/* Provider switches — Jun-2027 (Priority 5) */}
+          <Text style={styles.sectionLabel}>VERIFICATION PROVIDERS</Text>
+          <View style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.optionTitle}>WhatsApp codes (OTPly)</Text>
+                <Text style={styles.optionSub}>
+                  {cfg.whatsapp_otp_available
+                    ? "Provider key is on the server."
+                    : "No provider key on the server — switching this on will not send anything."}
+                </Text>
+              </View>
+              <Switch
+                value={cfg.otply_enabled}
+                onValueChange={(v) => patch({ otply_enabled: v })}
+                disabled={saving}
+                testID="sms-gw-otply-enabled"
+              />
+            </View>
+            {!cfg.otply_enabled && !cfg.available ? (
+              <Text style={styles.cardBody}>
+                Both methods are off, so mobile verification is locked. Customers can still shop,
+                browse and order — they are told to try verifying later.
+              </Text>
+            ) : null}
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.optionTitle}>Require both methods</Text>
+                <Text style={styles.optionSub}>
+                  A WhatsApp code alone would not be enough — the customer must also prove the SIM
+                  by SMS. Turn on only once the gateway phone is live and tested.
+                </Text>
+              </View>
+              <Switch
+                value={cfg.require_both}
+                onValueChange={(v) => patch({ require_both: v })}
+                disabled={saving || !cfg.available}
+                testID="sms-gw-require-both"
+              />
+            </View>
           </View>
 
           {/* Policy */}

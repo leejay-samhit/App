@@ -123,8 +123,11 @@ the one that rejects it.
 "verify this number" OTP on the same number, ending with `phone_verified: true` on the same
 account id.
 
-**Status: HANDED_OVER_TO_PROJECT_2** (evidence in `tests/test_iter128_historical_regressions.py::test_BUG003_*`).
-No competing authentication logic was written in this project.
+**Status: VERIFIED (fixed 25 Nov 2026, round 2).** `change_mobile_send` now accepts your own
+saved number as a *verification* request (`purpose: "verify"`) and only refuses one that is
+already verified; the clash check blocks verified holders only. Evidence:
+`tests/test_iter130_bug003_bug004.py::test_B3_01..04` (11/11) and a UI screenshot of the
+"Verify this number instead of changing it" flow. See `completion_report_2026-11-25.md` §3.
 
 ---
 
@@ -138,9 +141,13 @@ number it was displaying to "not set", with no notice. That is the mechanism beh
 login but NOT VERIFIED in the profile". The deliberate design intent is documented in that file;
 Project 2 must decide the final ownership rule and user messaging.
 
-**Affected files/APIs.** `backend/routes/otp_auth.py` (`verify_login_otp`, `complete-profile`),
-`frontend/src/mobile-otp-card.tsx`, `frontend/app/personal-info.tsx`.
-**Status: HANDED_OVER_TO_PROJECT_2** (evidence in `tests/..::test_BUG004_*`).
+**Affected files/APIs.** `backend/routes/otp_auth.py` (`verify_login_otp`,
+`_release_unverified_claim`, `change_mobile_verify`).
+**Status: VERIFIED (fixed 25 Nov 2026, round 2).** The release now keeps the old number, stores
+the reason and time, notifies the affected account in-app, writes an audit row, matches
+unverified claims only, and runs before the new holder's write so the unique index never sees two
+holders. Evidence: `tests/test_iter130_bug003_bug004.py::test_B4_01..07`. See
+`completion_report_2026-11-25.md` §4.
 
 ---
 
@@ -239,3 +246,25 @@ Nothing here needs immediate containment.
 3. Production still carries its own prepared-backup and snapshot backlog; the two admin actions
    must be run there once after release.
 4. BUG-003 and BUG-004 are reproduced but intentionally unfixed here (Project 2).
+
+
+---
+
+## Round 2 (25 Nov 2026) — see `completion_report_2026-11-25.md`
+
+- BUG-003, BUG-004: **fixed and verified** (details above).
+- Admin provider switches (OTPly ON/OFF, dual-verification flag, locked state): **VERIFIED**
+  (`tests/test_iter131_provider_switches.py`).
+- Push: Firebase project in `google-services.json` is **`slangcart` / sender `944605701670`**,
+  not `slangcart-8eb8…` as assumed — a key from the wrong project would fail exactly as observed.
+- SIM binding: **MISSING** — removed earlier at the owner's request; only historical rows and
+  three disabled test files remain. Nothing was rebuilt and nothing was reported as tested.
+- One-tap SIM verification: Silent Network Authentication exists in India (IPification, Bureau,
+  OTPless, mTalkz, GSMA Open Gateway); needs a provider account and a native SDK, so not
+  implemented. SMS Intent remains the honest fallback.
+- Google Play: no SMS or telephony permission anywhere; `RECORD_AUDIO` (merged in by
+  `expo-camera`) is now blocked in `app.json`.
+- DoT SIM-binding direction: compliance 31 Dec 2026 / enforcement 1 Jan 2027, issued to eight
+  named messaging apps; applicability to a marketplace with in-app chat is unresolved —
+  **LEGAL REVIEW REQUIRED**.
+- INFRA-001 production cleanup instruction: `ops_production_cleanup.md`.

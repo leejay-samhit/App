@@ -127,9 +127,23 @@ async def verification_methods():
     """
     cfg = await sms_gateway.get_config()
     sms_ready = await sms_gateway.is_available()
-    whatsapp_ready = _otply_ready()
+    # Configured AND switched on — an admin turning OTPly off must actually
+    # stop it, and the app must stop offering it.
+    whatsapp_ready = _otply_ready() and await sms_gateway.otply_allowed()
     return {
-        "whatsapp_otp": {"available": whatsapp_ready},
+        "whatsapp_otp": {
+            "available": whatsapp_ready,
+            "configured": _otply_ready(),
+            "enabled": bool(cfg.get("otply_enabled", True)),
+        },
+        # Both methods off → verification is LOCKED, never bypassed.
+        "locked": not whatsapp_ready and not sms_ready,
+        "locked_message": (
+            "Mobile verification is temporarily unavailable. You can keep shopping — "
+            "please try again later."
+        ) if (not whatsapp_ready and not sms_ready) else None,
+        # Dual policy: when on, one successful method is not enough.
+        "require_both": bool(cfg.get("require_both", False)),
         "sms_gateway": {
             "available": sms_ready,
             # "fallback" → show only when WhatsApp is unavailable or failed
@@ -307,6 +321,8 @@ async def admin_get_config(_: Dict[str, Any] = Depends(require_admin_role("super
         "policy": cfg.get("policy", "fallback"),
         "auto_reply": cfg.get("auto_reply", False),
         # Never the key itself — only whether the server has one.
+        "otply_enabled": cfg.get("otply_enabled", True),
+        "require_both": cfg.get("require_both", False),
         "api_key_set": sms_gateway.api_key_configured(),
         "incoming_key_set": sms_gateway.incoming_key_configured(),
         "incoming_webhook_url": f"{backend}/api/v1/sms-gateway/incoming" if backend else "/api/v1/sms-gateway/incoming",
