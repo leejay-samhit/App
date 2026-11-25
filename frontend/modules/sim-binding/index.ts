@@ -29,10 +29,22 @@ export type SimReading = {
   detail: string;
 };
 
+/** One active subscription (SIM 1 / SIM 2 / eSIM). `sim_fp` is salted with
+ *  this installation's device secret; no IMEI/IMSI/ICCID/number is exposed. */
+export type SimSub = {
+  slot_index: number;
+  sim_fp: string;
+  carrier: string;
+  mcc: string;
+  mnc: string;
+  is_esim: boolean;
+};
+
 type NativeSimBinding = {
   isSupported: () => boolean;
   hasPermission: () => boolean;
   getSimStatus: () => Promise<SimReading>;
+  listSubscriptions: (salt: string) => Promise<SimReading & { subs: SimSub[] }>;
   addListener: (event: "onSubscriptionsChanged", cb: (r: SimReading) => void) => EventSubscription;
 };
 
@@ -58,6 +70,15 @@ export async function readSim(): Promise<SimReading> {
     return await native!.getSimStatus();
   } catch (e: any) {
     return { ...UNSUPPORTED, state: "SIM_STATE_UNKNOWN", detail: String(e?.message || e).slice(0, 80) };
+  }
+}
+
+export async function listSubscriptions(salt: string): Promise<SimReading & { subs: SimSub[] }> {
+  if (!isNativeAvailable()) return { ...UNSUPPORTED, subs: [] };
+  try {
+    return await native!.listSubscriptions(salt);
+  } catch (e: any) {
+    return { ...UNSUPPORTED, state: "SIM_STATE_UNKNOWN", detail: String(e?.message || e).slice(0, 80), subs: [] };
   }
 }
 

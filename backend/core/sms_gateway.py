@@ -240,7 +240,8 @@ async def _count_recent(query: Dict[str, Any], minutes: int = 60) -> int:
 
 # ───────────────────────── challenge lifecycle ─────────────────────
 
-async def start_challenge(user: Dict[str, Any], mobile10: str) -> Dict[str, Any]:
+async def start_challenge(user: Dict[str, Any], mobile10: str,
+                          extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Mint a single-use challenge and return what the composer needs.
 
     The plaintext challenge is returned ONCE, to the authenticated owner. Only
@@ -272,6 +273,10 @@ async def start_challenge(user: Dict[str, Any], mobile10: str) -> Dict[str, Any]
         "created_at": now.isoformat(),
         "expires_at": (now + timedelta(seconds=CHALLENGE_TTL_SECONDS)).isoformat(),
         "gateway_sim": cfg.get("sim_number"),
+        # "number" = prove the mobile number; "sim_bind" = SIM Binding for
+        # one installation (see core.binding — the SMS alone is not enough).
+        "purpose": "number",
+        **(extra or {}),
     })
     return {
         "challenge_id": challenge_id,

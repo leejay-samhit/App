@@ -3246,3 +3246,9 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - SIM binding remains removed; one-tap SNA researched, not implemented (no provider credentials).
 - `RECORD_AUDIO` blocked in app.json; no SMS/telephony permissions anywhere.
 - Reports: completion_report_2026-11-25.md, ops_production_cleanup.md, bug_tracker.md.
+
+## Jun 2027 — SIM Binding + Device Binding (dev only, not deployed)
+- New `core/binding.py`, `routes/binding.py`, screens `/secure-verification`, `/admin/binding`; native `listSubscriptions(salt)`; READ_PHONE_STATE re-added.
+- Chat writes gated only when admin `enforce_comm` is ON (default OFF). require_both now enforced.
+- Tests: iter130 14/14, iter131 15/15, iter127-129 38/38 (simulated SMS + SIM readings).
+- SIMBIND-CRITICAL-001: backend logic passes; physical NOT PROVEN (device-reported SIM evidence). Full report: memory/SIM_DEVICE_BINDING_REPORT.md

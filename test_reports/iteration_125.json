@@ -1,0 +1,51 @@
+{
+  "summary": "SIM Binding + Device Binding (iter130/131). Backend: test_iter130_sim_device_binding.py (14) + test_iter127_sms_gateway.py (21) re-run = 35/35 pass; new edge suite test_iter131_binding_edge_cases.py (15, public URL) = 15/15 pass: confirm-after-failure closes the challenge, the attempts cap returns too_many_attempts, garbage sim_fp/slot gives 400 bad_sim, a garbage heartbeat drops the binding, another user's device header is not treated as bound (403 device_not_bound on start/heartbeat), max_devices gives 409 and re-registering the same installation replaces the old secret, owner revoke of another user's device gives 404, all 6 admin binding endpoints return 401/403 for no token, a plain user and a scoped products_manager, policy bad values give 400, and chat is open when enforce is off. Frontend (390x844): buyer Profile -> profile-secure-verification-link -> /secure-verification shows the summary and the 3 step cards; on web step-sim reads 'SIM check is not switched on'; 'Authorise this device' -> Done and it stays Done after reload. Admin More -> 'SIM & device binding' -> Controls (6 switches show the right state), Limits, Devices, Events all load; the tg-device toggle stays on after reload; Save limits stays saved after reload. Gate: with enforce_comm + device_binding ON, sending a chat request from the UI got 403 comm_verification_required and the app moved to /secure-verification with the banner 'Chat is paused'. All toggles and limits are back to how I found them.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/sim-binding/confirm", "issue": "reject() always sets status=rejected (final=True at every call site), so ANY failed confirm closes the challenge. max_confirm_attempts (admin setting, default 5) can never actually be reached in normal flow — effectively 1 attempt. Either drop the setting or make transient failures (e.g. sim_slot_changed) non-final. core/binding.py:331-371"},
+      {"endpoint": "POST /api/chat/request/{id}/accept, /chat/messages/{id}/react, /chat/{thread_id}/typing", "issue": "Not gated by _assert_comm_allowed. Accepting a chat request opens a thread (a write) even when enforce_comm is on and the user is unverified. Confirm whether this is intended. routes/chat.py:556"},
+      {"endpoint": "GET /api/admin/binding/config", "issue": "Uses __import__('datetime').timedelta inline (routes/binding.py:208). Code smell; import timedelta at the top."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Admin tab bar", "issue": "New admin screens 'binding' and 'sms-gateway' were missing from HIDDEN in app/admin/_layout.tsx, so they showed up as extra bottom tabs with fallback triangle icons (8 tabs). FIXED by the testing agent: added both to HIDDEN. Checked: the bar now shows only Home/Users/Shop/Payouts/Wallet/More.", "testID": "n/a", "priority": "MEDIUM (fixed)"},
+      {"component": "Admin binding revoke button", "issue": "revoke() uses Alert.alert with buttons (app/admin/binding.tsx:69). Alert.alert does nothing on react-native-web, so tapping revoke-{device_id} on web shows no dialog and does nothing (checked: 0 dialogs). Load/save errors (lines 58, 65, 73) are also invisible on web. Use src/notify.ts (window.confirm fallback) the way the rest of the app does.", "testID": "revoke-{device_id}", "priority": "MEDIUM"},
+      {"component": "Admin Limits save", "issue": "Clearing a field and tapping Save sends Number('')=0 -> 400 bad_value. The error goes to Alert.alert, which does nothing on web, so the value quietly snaps back with no message.", "testID": "lim-save", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/secure-verification", "issues": ["Step 1 'Mobile number' always shows the 'Needed' badge (required is hard-coded) while the banner says 'Chat is open on this phone' when enforcement is off. The two messages contradict each other; show 'Optional' when not enforced."]},
+      {"screen": "/admin/binding", "issues": ["Typing in the search box re-runs load() on every keystroke (q is in the useCallback deps), firing 3 API calls each time (config+users+audit) with no debounce."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter131_binding_edge_cases.py",
+    "/app/backend/tests/test_iter130_sim_device_binding.py",
+    "/app/backend/tests/test_iter127_sms_gateway.py",
+    "/app/test_reports/pytest/iter131_edge.xml",
+    "/app/test_reports/pytest/iter131_regress.xml"
+  ],
+  "action_items": [
+    "Replace Alert.alert in app/admin/binding.tsx (revoke confirm + error alerts) with the web-safe src/notify.ts helper, so admin revoke works in the browser",
+    "Decide max_confirm_attempts semantics: today the first failed confirm closes the challenge, so the setting is dead",
+    "Consider gating POST /chat/request/{id}/accept behind _assert_comm_allowed when enforce_comm is on",
+    "Validate the Limits inputs on the client (no empty values or out-of-range numbers) and show errors inline",
+    "Step 1 badge on /secure-verification: show 'Optional' when enforcement is off"
+  ],
+  "critical_code_review_comments": [
+    "BindingWatcher auto-registers a device only at sign-in when device.required is true. If an admin turns device binding on during a live session, the customer is not registered until they tap Authorise (the gate handles this via the 403 redirect, which works).",
+    "secure-verification confirm(): a network error during confirm drops the challenge on the client (setChallenge(null)) even though the server still has it as sms_received, so the customer must send the SMS again.",
+    "Device header is cached in a module variable (activeHeader) that loadDeviceCreds() fills asynchronously after login. A chat write fired in the first moments after app start could go out without the header and get a 403 when enforcement is on.",
+    "The SIM fingerprint is reported by the handset (evidence=device_reported). The code says so honestly, and the admin evidence_note explains it."
+  ],
+  "updated_files": ["/app/frontend/app/admin/_layout.tsx (added 'sms-gateway','binding' to HIDDEN)", "/app/backend/tests/test_iter131_binding_edge_cases.py (new)"],
+  "success_rate": {"backend": "100% (50/50)", "frontend": "~90% (all requested flows pass; admin revoke does nothing on web)"},
+  "seed_data_creation": "Edge suite creates TEST_i131 users directly in MongoDB and deletes them by id in teardown. UI runs created 3 device_bindings rows for testbuyer/admin; I deleted those by id, along with their 3 audit rows. binding_policy and sms_gateway settings are back to how I found them (all binding toggles off, max_devices 3, gateway disabled, sim_number empty, require_both false, otply_enabled true). The admin.policy_changed audit events from toggling remain (append-only log).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the binding suites with SMS_GATEWAY_INCOMING_KEY exported from the backend process env: export SMS_GATEWAY_INCOMING_KEY=$(cat /proc/$(pgrep -f 'uvicorn.*8001'|head -1)/environ | tr '\\0' '\\n' | grep ^SMS_GATEWAY_INCOMING_KEY= | cut -d= -f2-). Frontend .env has EXPO_PUBLIC_BACKEND_URL (not EXPO_BACKEND_URL). testbuyer has no verified phone, so with enforce on, missing=['number','device']. To test the gate in the UI, turn enforce on AFTER login (BindingWatcher auto-registers at sign-in when device is required). Native SIM reading was not tested on a physical device.",
+  "rca_of_issue": "Admin tab-bar leak: expo-router Tabs adds every file under app/admin/ as a tab unless it is listed in HIDDEN with href:null. binding.tsx and sms-gateway.tsx were added without updating HIDDEN."
+}

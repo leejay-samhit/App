@@ -153,7 +153,9 @@ async def verify_login_otp(request: Request, payload: VerifyOtpRequest):
             user["phone"] = mobile
         await db.users.update_one(
             {"id": user["id"]},
-            {"$set": {"phone_verified": True, "phone_verified_at": now_utc().isoformat()}},
+            {"$set": {"phone_verified": True, "phone_verified_at": now_utc().isoformat(),
+                      "phone_verified_method": "whatsapp_otp",
+                      "otply_verified_at": now_utc().isoformat()}},
         )
         user["phone_verified"] = True
     else:
@@ -172,6 +174,8 @@ async def verify_login_otp(request: Request, payload: VerifyOtpRequest):
             "phone": mobile,
             "phone_verified": True,
             "phone_verified_at": now_utc().isoformat(),
+            "phone_verified_method": "whatsapp_otp",
+            "otply_verified_at": now_utc().isoformat(),
             "auth_method": "mobile_otp",
             "role": "user",
             "admin_role": None,
@@ -385,6 +389,7 @@ async def change_mobile_verify(
         "phone_verified": True,
         "phone_verified_at": now_utc().isoformat(),
         "phone_verified_method": "whatsapp_otp",
+        "otply_verified_at": now_utc().isoformat(),
     }
     if not same_number:
         update["phone_changed_at"] = now_utc().isoformat()

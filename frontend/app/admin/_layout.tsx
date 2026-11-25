@@ -52,6 +52,8 @@ const HIDDEN = [
   // Jun 2026 — owner's report: Recharge options was showing as a 7th tab.
   // It belongs in More only.
   "recharge-options",
+  // SMS gateway + SIM/Device binding live under More only.
+  "sms-gateway", "binding",
 ];
 
 export default function AdminLayout() {

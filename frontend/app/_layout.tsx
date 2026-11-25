@@ -18,6 +18,7 @@ import TamperBlockedScreen from "../src/tamper-blocked-screen";
 import { registerForPush, reportPushReceipt } from "../src/push";
 import { GoogleRedirectHandler } from "../src/google-redirect-handler";
 import { BiometricEnrollPrompt } from "../src/biometric-enroll-prompt";
+import { BindingWatcher } from "../src/binding-watcher";
 import { ContentWidthProvider, TABLET_MAX_WIDTH } from "../src/content-width";
 import { colors } from "../src/theme";
 
@@ -334,6 +335,7 @@ function RootLayoutInner() {
             {/* Jun 2026 — ask every signed-in user, once per device, to set up
                 fingerprint login for next time. */}
             <BiometricEnrollPrompt />
+            <BindingWatcher />
             <GlobalFont>
               {/* Standard status bar — Android reserves space for it automatically
                   now that edge-to-edge is off, matching how Chrome browser

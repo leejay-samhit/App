@@ -301,6 +301,15 @@ export default function ProfileScreen() {
               <Feather name="chevron-right" size={18} color={colors.textMuted} />
             </TouchableOpacity>
             <View style={styles.rowDivider} />
+            <TouchableOpacity onPress={() => router.push("/secure-verification" as any)} style={styles.rowItem} testID="profile-secure-verification-link">
+              <View style={[styles.kycDot, { backgroundColor: colors.primary }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.kycTitle}>Secure Chat Verification</Text>
+                <Text style={styles.kycSub}>NUMBER · THIS DEVICE · SIM IN PHONE</Text>
+              </View>
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+            <View style={styles.rowDivider} />
             <TouchableOpacity onPress={() => router.push("/tickets" as any)} style={styles.rowItem} testID="profile-tickets-link">
               <View style={[styles.kycDot, { backgroundColor: colors.primary }]} />
               <View style={{ flex: 1 }}>

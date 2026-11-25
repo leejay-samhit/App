@@ -74,7 +74,7 @@ async def start_sms_verification(
 
     # One pending challenge per person keeps the audit trail readable.
     await db.sms_gateway_challenges.update_many(
-        {"user_id": user["id"], "status": "pending"},
+        {"user_id": user["id"], "status": "pending", "purpose": {"$ne": "sim_bind"}},
         {"$set": {"status": "superseded", "closed_at": now_utc().isoformat()}},
     )
     try:
@@ -87,7 +87,7 @@ async def start_sms_verification(
 async def sms_verification_state(user: Dict[str, Any] = Depends(get_current_user)):
     """What the backend knows — the app polls this after the SMS is sent."""
     row = await db.sms_gateway_challenges.find_one(
-        {"user_id": user["id"]},
+        {"user_id": user["id"], "purpose": {"$ne": "sim_bind"}},
         {"_id": 0, "id": 1, "mobile": 1, "status": 1, "expires_at": 1,
          "verified_at": 1, "last_failure": 1, "created_at": 1},
         sort=[("created_at", -1)],
@@ -112,7 +112,7 @@ async def sms_verification_state(user: Dict[str, Any] = Depends(get_current_user
 async def cancel_sms_verification(user: Dict[str, Any] = Depends(get_current_user)):
     """The customer closed the composer without sending."""
     res = await db.sms_gateway_challenges.update_many(
-        {"user_id": user["id"], "status": "pending"},
+        {"user_id": user["id"], "status": "pending", "purpose": {"$ne": "sim_bind"}},
         {"$set": {"status": "cancelled", "closed_at": now_utc().isoformat()}},
     )
     return {"ok": True, "cancelled": res.modified_count}
@@ -249,6 +249,14 @@ async def incoming_sms(
         await sms_gateway.record_failure(sender, "challenge_mismatch")
         await _bump("failed_matches")
         # Never say WHY in the reply: that body can be sent back as an SMS.
+        return JSONResponse({})
+
+    if claimed.get("purpose") == "sim_bind":
+        # Sender + challenge match is only HALF of SIM Binding: the gateway
+        # cannot tell which handset sent it. The bound installation must now
+        # confirm the SIM is still inside it (core.binding.confirm).
+        from core import binding
+        await binding.on_sms_matched(claimed, fingerprint)
         return JSONResponse({})
 
     verified = await _mark_number_verified(claimed)

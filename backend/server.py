@@ -8171,6 +8171,9 @@ async def on_startup():
         # per-mobile / per-IP send counters behind the rate limit.
         from core import otply as _otply
         await _otply.ensure_indexes()
+        # SIM Binding + Device Binding (Jun 2027).
+        from core import binding as _binding
+        await _binding.ensure_indexes()
         # Unique index on the normalised phone — the real guard against two
         # accounts confirming the same number in a race.
         from routes import signup_gate as _signup_gate
@@ -11649,6 +11652,9 @@ app.include_router(otp_auth_router.router, prefix="/api")
 
 from routes import sms_gateway as sms_gateway_router  # noqa: E402
 app.include_router(sms_gateway_router.router, prefix="/api")
+
+from routes import binding as binding_router  # noqa: E402
+app.include_router(binding_router.router, prefix="/api")
 
 
 # ============================================================

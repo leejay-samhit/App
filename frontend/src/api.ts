@@ -1,8 +1,10 @@
 import axios, { AxiosError, AxiosRequestConfig } from "axios";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
+import { router } from "expo-router";
 
 import { getDeviceFingerprint, getDeviceName } from "./device";
+import { getDeviceHeader } from "./device-binding";
 
 const BASE_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -58,6 +60,9 @@ api.interceptors.request.use(async (config) => {
   // linked phone is required (a browser has no SIM of its own).
   config.headers = config.headers || {};
   (config.headers as any)["X-Client-Platform"] = Platform.OS;
+  // Jun 2027 — Device Binding: this installation's server-issued secret.
+  const dev = getDeviceHeader();
+  if (dev) (config.headers as any)["X-Slangcart-Device"] = dev;
   try {
     const fp = await getDeviceFingerprint();
     if (fp) {
@@ -98,6 +103,7 @@ api.interceptors.request.use(async (config) => {
 
 // Single-flight refresh promise — multiple parallel 401s share one refresh.
 let _refreshing: Promise<string | null> | null = null;
+let _gateRedirecting = false;
 
 // Tiny pub-sub so AuthProvider can react to session-revoked without an
 // import cycle. AuthProvider subscribes in its useEffect.
@@ -155,6 +161,17 @@ api.interceptors.response.use(
     const status = error.response?.status;
     const detail = error.response?.data?.detail;
     const original = error.config as AxiosRequestConfig & { _retry?: boolean; _retryCount?: number };
+
+    // Jun-2027 — chat is paused until SIM/Device Binding is done. Send the
+    // customer to the screen that explains why and fixes it (once at a time).
+    if (status === 403 && detail && typeof detail === "object" && detail.code === "comm_verification_required") {
+      if (!_gateRedirecting) {
+        _gateRedirecting = true;
+        setTimeout(() => { _gateRedirecting = false; }, 3000);
+        try { router.push("/secure-verification" as any); } catch { /* not mounted yet */ }
+      }
+      return Promise.reject(error);
+    }
 
     // Nov-2026 — the account was blocked (admin action, or the owner's own
     // deletion request). Every call now 403s, so end the session once with a

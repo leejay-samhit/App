@@ -42,6 +42,19 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+async def _assert_comm_allowed(user: Dict[str, Any], request: Request) -> None:
+    """SIM/Device Binding gate for chat WRITES (Jun 2027).
+
+    Off unless an admin switches on "communication access enforcement".
+    Reading threads/history is never gated, and nothing outside chat is
+    touched (shopping, wallet, orders, KYC, profile stay open).
+    """
+    from core.binding import comm_gate
+    detail = await comm_gate(user, request.headers.get("x-slangcart-device"))
+    if detail:
+        raise HTTPException(status_code=403, detail=detail)
+
+
 EDIT_WINDOW_MIN = 15
 
 
@@ -435,6 +448,7 @@ async def start_thread(body: Dict[str, Any], request: Request, user: Dict[str, A
     anyone sharing an order with the caller — the customer, the seller and
     the delivery partner on a live order can always reach each other.
     """
+    await _assert_comm_allowed(user, request)
     other_user_id = (body or {}).get("other_user_id") or ""
     if not other_user_id:
         raise HTTPException(status_code=400, detail="other_user_id is required")
@@ -475,6 +489,7 @@ async def start_thread(body: Dict[str, Any], request: Request, user: Dict[str, A
 
 @router.post("/chat/request")
 async def send_chat_request(body: ChatRequestIn, request: Request, user: Dict[str, Any] = Depends(get_current_user)):
+    await _assert_comm_allowed(user, request)
     if body.to_user_id == user["id"]:
         raise HTTPException(status_code=400, detail="Can't send a request to yourself.")
     target = await db.users.find_one({"id": body.to_user_id}, {"_id": 0})
@@ -540,6 +555,7 @@ async def list_my_requests(user: Dict[str, Any] = Depends(get_current_user)):
 
 @router.post("/chat/request/{req_id}/accept")
 async def accept_request(req_id: str, request: Request, user: Dict[str, Any] = Depends(get_current_user)):
+    await _assert_comm_allowed(user, request)
     r = await db.chat_requests.find_one({"id": req_id, "to_user_id": user["id"], "status": "pending"})
     if not r:
         raise HTTPException(status_code=404, detail="Request not found.")
@@ -577,6 +593,7 @@ async def contact_support(request: Request, body: Dict[str, Any] = {}, user: Dic
     Returns the list of thread IDs created/found so the caller can navigate to
     one of them (typically the first super_admin).
     """
+    await _assert_comm_allowed(user, request)
     msg = (body.get("message") if isinstance(body, dict) else "") or ""
     msg = str(msg).strip()[:1000]
     admin_filter = {"role": "admin", "admin_role": {"$in": ["super_admin", "support"]}}
@@ -728,6 +745,7 @@ async def list_messages(thread_id: str, before: Optional[str] = None, limit: int
 
 @router.post("/chat/{thread_id}/messages")
 async def post_message(thread_id: str, body: MessageInExt, request: Request, user: Dict[str, Any] = Depends(get_current_user)):
+    await _assert_comm_allowed(user, request)
     t = await _assert_thread_member(thread_id, user["id"])
     text = (body.text or "").strip()
     img = body.image_data_url or ""
