@@ -58,7 +58,7 @@ def test_2_manifest_reports_sizes():
 
 
 def test_3_pack_completes_and_verifies():
-    r = requests.post(f"{BASE}/admin/backup/file/prepare", headers=H, json={}, timeout=120)
+    r = requests.post(f"{BASE}/admin/backup/file/prepare", headers=H, json={"password": "i126-test-pass"}, timeout=120)
     assert r.status_code == 200, r.text
     job_id = r.json()["job_id"]
     status = None
@@ -81,7 +81,8 @@ def test_3_pack_completes_and_verifies():
                      headers=H, timeout=600)
     assert d.status_code == 200
     assert hashlib.sha256(d.content).hexdigest() == status["sha256"]
-    doc = json.loads(d.content)
+    from core.backup_crypto import open_stream
+    doc = json.loads(b"".join(open_stream([d.content], "i126-test-pass")[1]))
     assert doc["format"] == "slangcart.app-backup"
     assert "users" in doc["collections"] and len(doc["collections"]["users"]) > 0
     assert doc["counts"]["users"] == len(doc["collections"]["users"])
@@ -90,10 +91,10 @@ def test_3_pack_completes_and_verifies():
 
 
 def test_4_second_pack_is_refused_while_one_runs():
-    r1 = requests.post(f"{BASE}/admin/backup/file/prepare", headers=H, json={}, timeout=120)
+    r1 = requests.post(f"{BASE}/admin/backup/file/prepare", headers=H, json={"password": "i126-test-pass"}, timeout=120)
     assert r1.status_code == 200
     jid = r1.json()["job_id"]
-    r2 = requests.post(f"{BASE}/admin/backup/file/prepare", headers=H, json={}, timeout=120)
+    r2 = requests.post(f"{BASE}/admin/backup/file/prepare", headers=H, json={"password": "i126-test-pass"}, timeout=120)
     assert r2.status_code == 409, r2.text
     # Cancelling frees the bytes immediately.
     c = requests.post(f"{BASE}/admin/backup/file/jobs/{jid}/cancel", headers=H, timeout=60)

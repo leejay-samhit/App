@@ -3268,3 +3268,6 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 
 ## Nov 2026 — Backup engine v2
 - core/backup_engine.py (keyset pages + retries, manifest, verify, isolated restore_into); routes/backup.py phases SUCCESS/INCOMPLETE/FAILED, history, manifest, hash-chained backup_audit. Tests iter135 12/12. Report memory/BACKUP_DR_REPORT_2026-11.md
+
+## Nov 2026 — Password-locked backups
+- core/backup_crypto.py (AES-256-GCM segments, scrypt, password never stored). Prepare requires password (>=8). Files are .slcbak. Plain dump/file endpoints + old /admin/backup/restore return 410. New server-side restore: /admin/backup/restore-file/{start,chunk,check,apply} (2 MB base64 pieces, preview, Danger PIN, account=merge only, 5 wrong passwords limit, stale job expiry). Tests iter136 9/9.

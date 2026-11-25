@@ -438,6 +438,7 @@ async def vendor_import_catalogue(
 # collection-by-collection so no single request is ever huge.
 
 APP_EXPORT_FORMAT = "slangcart.app-backup"
+_UNLOCKED_GONE = "Unlocked backup downloads are switched off. Use Prepare backup with a password."
 
 # Never exported: derived, self-referential or machine-local data. Putting
 # db_snapshots in a file backup would nest every previous snapshot inside it.
@@ -455,6 +456,7 @@ NEVER_EXPORT = {
     "backup_file_chunks",
     "backup_file_jobs",
     "backup_restore_jobs",
+    "backup_restore_chunks",
     "security_events",
     "shop_layout_analytics",
     "gsmarena_brand_cache",
@@ -602,23 +604,7 @@ async def admin_backup_dump(
 ):
     """One page of one collection. `limit` is deliberately client-tunable so
     the app can drop to 25 for image-heavy collections like `products`."""
-    if collection in NEVER_EXPORT:
-        raise HTTPException(status_code=400, detail=f"{collection} is not exportable")
-    names = await db.list_collection_names()
-    if collection not in names:
-        raise HTTPException(status_code=404, detail="No such collection")
-    total = await safe_count(collection)
-    # A skip/limit walk needs a STABLE order or pages overlap and rows are
-    # lost. `_id` is unique and always indexed.
-    docs = await db[collection].find({}).sort("_id", 1).skip(offset).limit(limit).to_list(limit)
-    return {
-        "collection": collection,
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-        "has_more": (offset + len(docs)) < total,
-        "docs": [_json_safe(d) for d in docs],
-    }
+    raise HTTPException(status_code=410, detail=_UNLOCKED_GONE)
 
 
 # ══════════════════ 4C — SCOPED (per-account) BACKUP ═════════════════════
@@ -708,18 +694,7 @@ async def account_backup_dump(
     limit: int = Query(200, ge=1, le=1000),
     _: Dict[str, Any] = Depends(require_admin_role("super_admin")),
 ):
-    u = await _scope_target(user_id)
-    if collection in NEVER_EXPORT:
-        raise HTTPException(status_code=400, detail=f"{collection} is not exportable")
-    email = (u.get("email") or "").lower() or None
-    q = scope_query(user_id, email, collection)
-    total = await safe_count_q(collection, q)
-    docs = await db[collection].find(q).sort("_id", 1).skip(offset).limit(limit).to_list(limit)
-    return {
-        "collection": collection, "total": total, "offset": offset, "limit": limit,
-        "has_more": (offset + len(docs)) < total,
-        "docs": [_json_safe(d) for d in docs],
-    }
+    raise HTTPException(status_code=410, detail=_UNLOCKED_GONE)
 
 
 # ══════════════════ 4D — ONE-SHOT STREAMED BACKUP FILE ═══════════════════
@@ -865,19 +840,7 @@ async def admin_backup_file(
     _: Dict[str, Any] = Depends(require_admin_role("super_admin")),
 ):
     """The whole app as ONE streamed .json download."""
-    names = await _exportable_collections(include_reference)
-    stamp = now_utc().strftime("%Y%m%d-%H%M")
-    envelope = {
-        "format": APP_EXPORT_FORMAT,
-        "version": 1,
-        "scope": "app",
-        "exported_at": now_utc().isoformat(),
-    }
-    return StreamingResponse(
-        _backup_json_bytes(names, lambda _n: {}, envelope),
-        media_type="application/json",
-        headers=_attachment(f"slangcart-full-backup-{stamp}.json"),
-    )
+    raise HTTPException(status_code=410, detail=_UNLOCKED_GONE)
 
 
 @router.get("/admin/backup/account/{user_id}/file")
@@ -886,24 +849,7 @@ async def account_backup_file(
     _: Dict[str, Any] = Depends(require_admin_role("super_admin")),
 ):
     """Everything about ONE account (customer or shop) as one streamed .json."""
-    u = await _scope_target(user_id)
-    email = (u.get("email") or "").lower() or None
-    names = await _exportable_collections(False)
-    stamp = now_utc().strftime("%Y%m%d-%H%M")
-    label = (u.get("email") or user_id).replace("@", "-at-")
-    label = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in label)
-    envelope = {
-        "format": APP_EXPORT_FORMAT,
-        "version": 1,
-        "scope": "account",
-        "account": {"id": u["id"], "email": u.get("email"), "name": u.get("name")},
-        "exported_at": now_utc().isoformat(),
-    }
-    return StreamingResponse(
-        _backup_json_bytes(names, lambda n: scope_query(user_id, email, n), envelope),
-        media_type="application/json",
-        headers=_attachment(f"slangcart-account-backup-{label}-{stamp}.json"),
-    )
+    raise HTTPException(status_code=410, detail=_UNLOCKED_GONE)
 
 
 # ══════════════════ 4E — SERVER-PACKED BACKUP FILES ═══════════════════
@@ -929,7 +875,7 @@ async def _drop_job_chunks(job_id: str) -> int:
     return res.deleted_count
 
 
-async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: Dict[str, Any]) -> None:
+async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: Dict[str, Any], password: str) -> None:
     """Background task: run the same JSON stream into Mongo chunks.
 
     Jun 2027 hardening after the production "Backup failed" at 6/87 tables:
@@ -942,10 +888,11 @@ async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: 
     """
     import hashlib
     import time as _time
+    from core.backup_crypto import Sealer
 
     buf = bytearray()
     seq = 0
-    total_bytes = 0
+    total_bytes = 0          # bytes of the LOCKED file as stored / downloaded
     digest = hashlib.sha256()
     progress: Dict[str, Any] = {"collections_done": 0, "docs_written": 0}
     last_push = 0.0
@@ -954,25 +901,36 @@ async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: 
         row = await db.backup_file_jobs.find_one({"id": job_id}, {"_id": 0, "status": 1})
         return (not row) or row.get("status") == "cancelled"
 
+    async def _store(data: bytes) -> None:
+        nonlocal seq, total_bytes
+        await db.backup_file_chunks.insert_one({"job_id": job_id, "seq": seq, "data": data})
+        digest.update(data)
+        total_bytes += len(data)
+        seq += 1
+
     async def _flush(final: bool = False) -> None:
-        nonlocal seq
-        while len(buf) >= _FILE_CHUNK_BYTES or (final and buf):
+        # Strictly greater than one chunk while packing, so the last sealed
+        # segment (flagged final) always carries data.
+        while len(buf) > _FILE_CHUNK_BYTES or (final and buf):
             # Checked per 4 MB chunk so Cancel stops the pack almost at once
             # instead of letting it keep writing for another progress tick.
             if await _cancelled():
                 raise RuntimeError("cancelled by admin")
             take = min(len(buf), _FILE_CHUNK_BYTES)
-            await db.backup_file_chunks.insert_one(
-                {"job_id": job_id, "seq": seq, "data": bytes(buf[:take])},
-            )
+            last = final and take == len(buf)
+            sealed = await asyncio.to_thread(sealer.seal, bytes(buf[:take]), last)
             del buf[:take]
-            seq += 1
+            await _store(sealed)
 
     try:
+        # Nov 2026 — every file is password-locked (AES-256-GCM); the
+        # password lives only in this task's memory and is never stored.
+        sealer = await asyncio.to_thread(Sealer, password, {
+            "backup_id": job_id, "scope": envelope.get("scope"), "created_at": envelope.get("exported_at")})
+        password = ""
+        await _store(sealer.preamble())
         async for part in _backup_json_bytes(names, query_for, envelope, progress):
             buf.extend(part)
-            total_bytes += len(part)
-            digest.update(part)
             await _flush()
             now = _time.monotonic()
             if now - last_push >= _PROGRESS_EVERY_SECONDS:
@@ -1063,6 +1021,11 @@ async def prepare_backup_file(
     """Start packing a backup file on the server. Returns a job id the app
     polls; the finished file downloads in seconds. Works even if the app is
     closed while packing."""
+    from core.backup_crypto import check_password
+    try:
+        password = check_password(payload.get("password") or "")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     scope = (payload.get("scope") or "app").lower()
     user_id = payload.get("user_id")
     if scope == "account":
@@ -1077,7 +1040,7 @@ async def prepare_backup_file(
             "account": {"id": u["id"], "email": u.get("email"), "name": u.get("name")},
             "exported_at": now_utc().isoformat(),
         }
-        filename = f"slangcart-account-backup-{(u.get('email') or user_id).replace('@', '-at-')}-{now_utc().strftime('%Y%m%d-%H%M')}.json"
+        filename = f"slangcart-account-backup-{(u.get('email') or user_id).replace('@', '-at-')}-{now_utc().strftime('%Y%m%d-%H%M')}.slcbak"
     else:
         names = await _exportable_collections(bool(payload.get("include_reference")))
         query_for = lambda _n: {}
@@ -1086,7 +1049,7 @@ async def prepare_backup_file(
             "exported_at": now_utc().isoformat(),
             "include_reference": bool(payload.get("include_reference")),
         }
-        filename = f"slangcart-full-backup-{now_utc().strftime('%Y%m%d-%H%M')}.json"
+        filename = f"slangcart-full-backup-{now_utc().strftime('%Y%m%d-%H%M')}.slcbak"
 
     # Retention: prepared files are a cache, not history — drop anything old,
     # and ALWAYS free the bytes (Jun 2027: these used to be kept behind an
@@ -1139,8 +1102,9 @@ async def prepare_backup_file(
         "bytes_written": 0,
         "created_by": admin["id"],
         "created_at": now_utc().isoformat(),
+        "locked": True,
     })
-    asyncio.create_task(_pack_backup_file(job_id, names, query_for, envelope))
+    asyncio.create_task(_pack_backup_file(job_id, names, query_for, envelope, password))
     return {"job_id": job_id, "status": "packing", "collections_total": len(names)}
 
 
@@ -1263,7 +1227,7 @@ async def download_prepared_backup(
         async for ch in db.backup_file_chunks.find({"job_id": job_id, "expired": {"$ne": True}}).sort("seq", 1):
             yield bytes(ch["data"])
 
-    headers = _attachment(job.get("filename") or f"slangcart-backup-{job_id}.json")
+    headers = _attachment(job.get("filename") or f"slangcart-backup-{job_id}.slcbak")
     if job.get("sha256"):
         # Lets the admin (or a script) prove the saved file is byte-identical
         # to what the server packed.
@@ -1271,47 +1235,22 @@ async def download_prepared_backup(
     if job.get("bytes_written"):
         headers["Content-Length"] = str(int(job["bytes_written"]))
 
-    return StreamingResponse(
-        _chunks(),
-        media_type="application/json",
-        headers=headers,
-    )
+    return StreamingResponse(_chunks(), media_type="application/octet-stream", headers=headers)
 
 
 @router.post("/admin/backup/restore")
-async def admin_backup_restore(
-    payload: Dict[str, Any] = Body(...),
-    admin: Dict[str, Any] = Depends(require_admin_role("super_admin")),
-):
-    """Replay one page of one collection from a backup file.
+async def admin_backup_restore(_: Dict[str, Any] = Depends(require_admin_role("super_admin"))):
+    """Nov 2026 — retired: restores now go through /admin/backup/restore-file/*,
+    which only accepts password-locked files and decrypts them on the server."""
+    raise HTTPException(status_code=410, detail="Only password-locked backup files can be restored. Update the app.")
 
-    Body:
-      collection : target collection name (required)
-      docs       : list of documents (required)
-      mode       : "merge" (upsert by id) | "wipe" (delete the collection's
-                   rows on the first chunk, then insert)
-      first_chunk: true on the first page for this collection
-      danger_pin : the 6-digit Danger PIN — same gate as Danger Zone
 
-    Money is restored exactly as it appears in the file (owner's choice); this
-    is a data replay, so no commission, payout or notification logic runs.
-    """
-    collection = str(payload.get("collection") or "").strip()
-    docs = payload.get("docs")
-    mode = (payload.get("mode") or "merge").lower()
-    first_chunk = bool(payload.get("first_chunk"))
-    pin = str(payload.get("danger_pin") or "")
-
+async def _restore_page(collection: str, docs: List[Any], mode: str, first_chunk: bool,
+                        admin: Dict[str, Any]) -> Dict[str, Any]:
+    """Replay one page of one collection (a data replay — no commission,
+    payout or notification logic runs; money is restored exactly as filed)."""
     if not collection or collection in NEVER_EXPORT:
-        raise HTTPException(status_code=400, detail="Invalid collection")
-    if not isinstance(docs, list):
-        raise HTTPException(status_code=400, detail="docs must be a list")
-    if mode not in ("merge", "wipe"):
-        raise HTTPException(status_code=400, detail="mode must be 'merge' or 'wipe'")
-    if not await get_danger_pin_hash():
-        raise HTTPException(status_code=400, detail="Danger PIN not set. Set it in Admin → Admin access.")
-    if not await verify_danger_pin(pin):
-        raise HTTPException(status_code=401, detail="Invalid Danger PIN")
+        raise ValueError(f"{collection or 'unnamed'} cannot be restored")
 
     # Read the live Danger PIN BEFORE anything is deleted — a `wipe` of
     # `settings` empties the very row it lives in.
@@ -1502,3 +1441,302 @@ async def admin_backup_restore(
         "images_deferred": image_report.get("deferred", 0),
         "image_failures": image_report["failures"][:25],
     }
+
+
+# ══════════════════ 4F — RESTORE A PASSWORD-LOCKED FILE ══════════════════
+#
+# Nov 2026 — owner's choice: only locked files can be restored. The phone
+# uploads the locked file in small pieces, the server checks the password and
+# the whole file (every segment is authenticated, so tampering or a cut-short
+# file is refused), shows a preview, and only then replays it. Decrypted data
+# exists only in a temporary file for the duration of a check/apply.
+
+_RESTORE_PIECE = 2 * 1024 * 1024
+_RESTORE_MAX_FILE = 8 * 1024 * 1024 * 1024
+_HEAVY_RESTORE = {"products", "products_master_cache", "chat_messages", "offline_sales", "product_image_files"}
+
+
+_MAX_WRONG_PASSWORDS = 5
+#: A check/apply that hasn't reported progress for this long died with the server.
+_RESTORE_STALE_MINUTES = 20
+
+
+async def _drop_restore_upload(upload_id: str, error: str) -> None:
+    await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {"status": "failed", "error": error}})
+    await db.backup_restore_chunks.delete_many({"upload_id": upload_id})
+
+
+async def _expire_stale_restores() -> None:
+    cutoff = (now_utc() - timedelta(minutes=_RESTORE_STALE_MINUTES)).isoformat()
+    async for j in db.backup_restore_jobs.find(
+            {"status": {"$in": ["checking", "applying"]}, "progress_at": {"$lt": cutoff}}, {"_id": 0, "id": 1, "status": 1}):
+        await _drop_restore_upload(j["id"], f"{j['status']} stopped unexpectedly (server restart) — upload the file again")
+
+
+async def _restore_job(upload_id: str) -> Dict[str, Any]:
+    await _expire_stale_restores()
+    job = await db.backup_restore_jobs.find_one({"id": upload_id}, {"_id": 0})
+    if not job:
+        raise HTTPException(status_code=404, detail="No such restore upload")
+    return job
+
+
+async def _assemble(upload_id: str) -> str:
+    """Write the uploaded (still locked) pieces to a temp file."""
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="slc-restore-", suffix=".slcbak")
+    with os.fdopen(fd, "wb") as f:
+        async for ch in db.backup_restore_chunks.find({"upload_id": upload_id}).sort("seq", 1):
+            f.write(ch["data"])
+    return path
+
+
+def _file_iter(path: str):
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(1024 * 1024)
+            if not b:
+                return
+            yield b
+
+
+def _decrypt_to_temp(locked: str, password: str) -> str:
+    """Decrypt the whole file (verifies every segment). Returns plaintext path."""
+    import tempfile
+    from core.backup_crypto import open_stream
+    _, plain = open_stream(_file_iter(locked), password)
+    fd, path = tempfile.mkstemp(prefix="slc-plain-", suffix=".json")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            for b in plain:
+                f.write(b)
+    except Exception:
+        _rm(path)
+        raise
+    return path
+
+
+def _rm(*paths: Optional[str]) -> None:
+    for p in paths:
+        if p:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
+def _preview(plain_path: str) -> Dict[str, Any]:
+    import ijson
+    out: Dict[str, Any] = {"account": {}}
+    counts: Dict[str, int] = {}
+    cur = None
+    with open(plain_path, "rb") as f:
+        for prefix, event, value in ijson.parse(f):
+            if prefix in ("format", "scope", "exported_at", "backup_id") and event == "string":
+                out[prefix] = value
+            elif prefix.startswith("account.") and event == "string" and prefix.count(".") == 1:
+                out["account"][prefix[8:]] = value
+            elif prefix == "manifest.result" and event == "string":
+                out["result"] = value
+            elif prefix == "collections" and event == "map_key":
+                counts[value] = 0
+                cur = f"collections.{value}.item"
+            elif event == "start_map" and prefix == cur:
+                counts[prefix[12:-5]] += 1
+    if out.get("format") != APP_EXPORT_FORMAT:
+        raise ValueError("This isn't a Slangcart backup file")
+    out["collections"] = [{"name": n, "count": c} for n, c in sorted(counts.items())]
+    out["total_documents"] = sum(counts.values())
+    return out
+
+
+@router.post("/admin/backup/restore-file/start")
+async def restore_file_start(
+    payload: Dict[str, Any] = Body(...),
+    admin: Dict[str, Any] = Depends(require_admin_role("super_admin")),
+):
+    size = int(payload.get("size") or 0)
+    if size <= 0 or size > _RESTORE_MAX_FILE:
+        raise HTTPException(status_code=400, detail="Invalid file size")
+    cutoff = (now_utc() - timedelta(hours=_PREPARED_TTL_HOURS)).isoformat()
+    old = [j["id"] async for j in db.backup_restore_jobs.find(
+        {"created_at": {"$lt": cutoff}, "status": {"$ne": "applying"}}, {"_id": 0, "id": 1})]
+    if old:
+        await db.backup_restore_chunks.delete_many({"upload_id": {"$in": old}})
+        await db.backup_restore_jobs.delete_many({"id": {"$in": old}})
+    upload_id = str(uuid.uuid4())
+    await db.backup_restore_jobs.insert_one({
+        "id": upload_id, "status": "uploading", "size": size, "received": 0,
+        "created_by": admin["id"], "created_at": now_utc().isoformat()})
+    return {"upload_id": upload_id, "piece_bytes": _RESTORE_PIECE}
+
+
+@router.post("/admin/backup/restore-file/{upload_id}/chunk")
+async def restore_file_chunk(
+    upload_id: str,
+    payload: Dict[str, Any] = Body(...),
+    admin: Dict[str, Any] = Depends(require_admin_role("super_admin")),
+):
+    from core.backup_crypto import MAGIC
+    job = await _restore_job(upload_id)
+    if job["status"] != "uploading":
+        raise HTTPException(status_code=409, detail="This upload is already finished")
+    seq = int(payload.get("seq", -1))
+    try:
+        data = base64.b64decode(payload.get("data") or "", validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Bad piece encoding")
+    if seq < 0 or not data or len(data) > _RESTORE_PIECE:
+        raise HTTPException(status_code=400, detail="Bad piece")
+    if seq == 0 and not data.startswith(MAGIC):
+        await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {"status": "failed",
+            "error": "not a locked backup"}})
+        raise HTTPException(status_code=422, detail="This is not a password-locked Slangcart backup. "
+                            "Only locked backups (.slcbak) can be restored.")
+    await db.backup_restore_chunks.update_one(
+        {"upload_id": upload_id, "seq": seq}, {"$set": {"data": data, "len": len(data)}}, upsert=True)
+    return {"ok": True, "seq": seq}
+
+
+@router.post("/admin/backup/restore-file/{upload_id}/check")
+async def restore_file_check(
+    upload_id: str,
+    payload: Dict[str, Any] = Body(...),
+    admin: Dict[str, Any] = Depends(require_admin_role("super_admin")),
+):
+    """Check the password at once, then verify + preview the whole file in
+    the background (status → checked, with per-table counts)."""
+    from core.backup_crypto import BadFile, WrongPassword, open_stream
+    job = await _restore_job(upload_id)
+    if job["status"] not in ("uploading", "checked", "check_failed"):
+        raise HTTPException(status_code=409, detail=f"Upload is {job['status']}")
+    rows = await db.backup_restore_chunks.find({"upload_id": upload_id}, {"_id": 0, "seq": 1, "len": 1}).sort("seq", 1).to_list(None)
+    if [r["seq"] for r in rows] != list(range(len(rows))) or sum(r["len"] for r in rows) != job["size"]:
+        raise HTTPException(status_code=400, detail="The upload is incomplete — some pieces are missing. Try again.")
+    password = str(payload.get("password") or "")
+    locked = await _assemble(upload_id)
+    try:
+        await asyncio.to_thread(lambda: open_stream(_file_iter(locked), password))
+    except WrongPassword:
+        _rm(locked)
+        await _backup_audit("restore.wrong_password", admin, upload_id, {})
+        tries = int(job.get("wrong_passwords") or 0) + 1
+        if tries >= _MAX_WRONG_PASSWORDS:
+            await _drop_restore_upload(upload_id, "too many wrong passwords — upload the file again")
+            raise HTTPException(status_code=429, detail="Too many wrong passwords. Upload the file again to retry.")
+        await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {"wrong_passwords": tries}})
+        raise HTTPException(status_code=401, detail=f"Wrong backup password ({_MAX_WRONG_PASSWORDS - tries} tries left)")
+    except BadFile as e:
+        _rm(locked)
+        await _drop_restore_upload(upload_id, str(e))
+        raise HTTPException(status_code=422, detail=str(e))
+    await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {
+        "status": "checking", "error": None, "progress_at": now_utc().isoformat()}})
+
+    async def _run() -> None:
+        plain = None
+        try:
+            plain = await asyncio.to_thread(_decrypt_to_temp, locked, password)
+            prev = await asyncio.to_thread(_preview, plain)
+            await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {"status": "checked", "preview": prev}})
+        except Exception as e:
+            await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {
+                "status": "check_failed", "error": str(e) or type(e).__name__}})
+        finally:
+            _rm(locked, plain)
+    asyncio.create_task(_run())
+    return {"ok": True, "status": "checking"}
+
+
+@router.get("/admin/backup/restore-file/{upload_id}")
+async def restore_file_status(upload_id: str, _: Dict[str, Any] = Depends(require_admin_role("super_admin"))):
+    return await _restore_job(upload_id)
+
+
+@router.post("/admin/backup/restore-file/{upload_id}/apply")
+async def restore_file_apply(
+    upload_id: str,
+    payload: Dict[str, Any] = Body(...),
+    admin: Dict[str, Any] = Depends(require_admin_role("super_admin")),
+):
+    from core.backup_crypto import BadFile, WrongPassword, open_stream
+    job = await _restore_job(upload_id)
+    if job["status"] != "checked":
+        raise HTTPException(status_code=409, detail="Check the file with its password first")
+    mode = (payload.get("mode") or "merge").lower()
+    if mode not in ("merge", "wipe"):
+        raise HTTPException(status_code=400, detail="mode must be 'merge' or 'wipe'")
+    if not await get_danger_pin_hash():
+        raise HTTPException(status_code=400, detail="Danger PIN not set. Set it in Admin → Admin access.")
+    if not await verify_danger_pin(str(payload.get("danger_pin") or "")):
+        raise HTTPException(status_code=401, detail="Invalid Danger PIN")
+    if await db.backup_restore_jobs.find_one({"status": "applying"}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="Another restore is running")
+    account = (job.get("preview") or {}).get("scope") == "account"
+    if account:
+        mode = "merge"              # never wipe whole tables from one account's file
+    password = str(payload.get("password") or "")
+    locked = await _assemble(upload_id)
+    try:
+        await asyncio.to_thread(lambda: open_stream(_file_iter(locked), password))
+    except (WrongPassword, BadFile) as e:
+        _rm(locked)
+        raise HTTPException(status_code=401 if isinstance(e, WrongPassword) else 422, detail=str(e))
+    await db.backup_restore_jobs.update_one({"id": upload_id, "status": "checked"}, {"$set": {
+        "status": "applying", "mode": mode, "applied_by": admin["id"], "started_at": now_utc().isoformat(),
+        "progress_at": now_utc().isoformat(),
+        "progress": {"collections_done": 0, "docs": 0}}})
+    await _backup_audit("restore.started", admin, upload_id, {"mode": mode, "scope": "account" if account else "app"})
+
+    async def _run() -> None:
+        import ijson
+        plain = None
+        summary: Dict[str, Any] = {}
+        failed: Dict[str, str] = {}
+        try:
+            plain = await asyncio.to_thread(_decrypt_to_temp, locked, password)
+            f = open(plain, "rb")
+            try:
+                it = ijson.kvitems(f, "collections", use_float=True)
+                done = docs_total = 0
+                while True:
+                    nxt = await asyncio.to_thread(next, it, None)
+                    if nxt is None:
+                        break
+                    name, rows = nxt
+                    try:
+                        if not rows:
+                            if mode == "wipe":
+                                await _restore_page(name, [], "wipe", True, admin)
+                            summary[name] = 0
+                        else:
+                            step = 25 if name in _HEAVY_RESTORE else 200
+                            n = 0
+                            for i in range(0, len(rows), step):
+                                r = await _restore_page(name, rows[i:i + step], mode, i == 0, admin)
+                                n += (r.get("inserted") or 0) + (r.get("upserted") or 0) + (r.get("replayed") or 0)
+                            summary[name] = n
+                            docs_total += len(rows)
+                    except Exception as e:
+                        log.exception("restore %s failed on %s", upload_id, name)
+                        failed[name] = f"{type(e).__name__}: {str(e)[:200]}"
+                    done += 1
+                    await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {
+                        "progress": {"collections_done": done, "docs": docs_total, "collection": name},
+                        "progress_at": now_utc().isoformat()}})
+            finally:
+                f.close()
+            status = "done" if not failed else "done_with_errors"
+            await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {
+                "status": status, "summary": summary, "failed": failed, "finished_at": now_utc().isoformat()}})
+            await _backup_audit("restore.finished", admin, upload_id, {"status": status, "failed": sorted(failed)})
+        except Exception as e:
+            await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {
+                "status": "failed", "error": str(e) or type(e).__name__, "summary": summary,
+                "failed": failed, "finished_at": now_utc().isoformat()}})
+            await _backup_audit("restore.failed", admin, upload_id, {"error": str(e)[:200]})
+        finally:
+            _rm(locked, plain)
+            await db.backup_restore_chunks.delete_many({"upload_id": upload_id})
+    asyncio.create_task(_run())
+    return {"ok": True, "status": "applying", "mode": mode}

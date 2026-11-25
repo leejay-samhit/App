@@ -26,6 +26,7 @@ import { colors, radii, spacing } from "./theme";
 import { downloadPackedBackup, cancelPackedBackup } from "./download";
 import { notify } from "./notify";
 import { BackupRestoreCard } from "./backup-restore-card";
+import { BackupPasswordModal } from "./backup-password-modal";
 
 type Manifest = {
   collections: { name: string; count: number; bytes?: number }[];
@@ -47,6 +48,7 @@ export function AppBackupPanel() {
   const [progress, setProgress] = useState("");
   const [result, setResult] = useState("");
   const [jobId, setJobId] = useState("");
+  const [askPw, setAskPw] = useState(false);
 
   const loadManifest = useCallback(async () => {
     try {
@@ -63,14 +65,15 @@ export function AppBackupPanel() {
   // Nov 2026 — packed on the SERVER in the background (see
   // downloadPackedBackup): no more holding the screen open while a big
   // catalogue streams, and no OutOfMemoryError from stitching ~120 MB in JS.
-  const onDownload = useCallback(async () => {
+  const onDownload = useCallback(async (password: string) => {
     if (!manifest) return;
     setBusy("download"); setResult(""); setProgress("Packing on the server…");
     try {
       const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
       const res = await downloadPackedBackup({
         scope: "app",
-        filename: `slangcart-app-backup-${stamp}.json`,
+        filename: `slangcart-app-backup-${stamp}.slcbak`,
+        password,
         onProgress: setProgress,
         onJobStarted: setJobId,
       });
@@ -81,7 +84,7 @@ export function AppBackupPanel() {
         setResult(
           `${ok ? "✅ SUCCESS — verified full backup" : "⚠️ INCOMPLETE — NOT a complete backup"}: ` +
           `${manifest.total_documents.toLocaleString("en-IN")} records across ` +
-          `${manifest.collections.length} collections${size}. Checksum verified on the server.${warn}`,
+          `${manifest.collections.length} collections${size}. Checksum verified on the server. Locked with your password.${warn}`,
         );
       }
     } catch (e) {
@@ -149,7 +152,7 @@ export function AppBackupPanel() {
                 ))}
               </View>
               <TouchableOpacity
-                onPress={onDownload}
+                onPress={() => setAskPw(true)}
                 disabled={!!busy}
                 style={[styles.primaryBtn, !!busy && { opacity: 0.5 }]}
                 testID="appbackup-download"
@@ -174,6 +177,7 @@ export function AppBackupPanel() {
 
         {/* Restore — shared with Admin → Reset centre */}
         <BackupRestoreCard onDone={loadManifest} />
+        <BackupPasswordModal visible={askPw} onCancel={() => setAskPw(false)} onSubmit={(p) => { setAskPw(false); onDownload(p); }} />
 
         {busy ? (
           <View style={styles.progressRow}>

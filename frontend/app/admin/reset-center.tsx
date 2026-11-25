@@ -25,6 +25,7 @@ import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { downloadPackedBackup } from "../../src/download";
 import { BackupRestoreCard } from "../../src/backup-restore-card";
+import { BackupPasswordModal } from "../../src/backup-password-modal";
 import { notify } from "../../src/notify";
 
 type Mode = "account" | "vendor" | "app";
@@ -49,6 +50,7 @@ export default function AdminResetCenter() {
   const [pin, setPin] = useState("");
   const [phrase, setPhrase] = useState("");
   const [result, setResult] = useState("");
+  const [askPw, setAskPw] = useState(false);
 
   /** Any change of target invalidates the "backup downloaded" gate. */
   const resetGate = () => { setDownloaded(false); setResult(""); setManifest(null); };
@@ -67,6 +69,7 @@ export default function AdminResetCenter() {
   useEffect(() => { if (mode !== "app") search(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadManifest = useCallback(async () => {
+    if (mode !== "app" && !picked?.id) return;
     setLoadingManifest(true);
     try {
       const url = mode === "app"
@@ -89,7 +92,7 @@ export default function AdminResetCenter() {
   // holding the screen open: the pack keeps running even if you leave the
   // app, the progress text shows real collections + MB, and the finished
   // file then downloads in seconds.
-  const onDownload = useCallback(async () => {
+  const onDownload = useCallback(async (password: string) => {
     if (!manifest) return;
     setBusy("download"); setResult("");
     try {
@@ -97,20 +100,21 @@ export default function AdminResetCenter() {
       const label = mode === "app"
         ? "app"
         : (picked?.email || picked?.id || "account").replace(/[^a-zA-Z0-9]/g, "-");
-      const filename = `slangcart-${mode === "app" ? "full" : "account"}-backup-${label}-${stamp}.json`;
+      const filename = `slangcart-${mode === "app" ? "full" : "account"}-backup-${label}-${stamp}.slcbak`;
 
       setProgress("Starting the server-side pack…");
       const res = await downloadPackedBackup({
         scope: mode === "app" ? "app" : "account",
         userId: mode === "app" ? undefined : picked?.id,
         filename,
+        password,
         onProgress: (m) => setProgress(`${m}\n(you can leave the app — it keeps running)`),
       });
       if (res.ok) {
         setDownloaded(true);
         const mb = res.bytes ? ` (${(res.bytes / 1024 / 1024).toFixed(1)} MB)` : "";
         setResult(
-          `✅ Backup saved — ${manifest.total_documents.toLocaleString("en-IN")} records${mb}. ` +
+          `✅ Backup saved and locked with your password — ${manifest.total_documents.toLocaleString("en-IN")} ${manifest.total_documents === 1 ? "record" : "records"}${mb}. ` +
           `Restore it any time from the Restore card below.`,
         );
       }
@@ -259,7 +263,7 @@ export default function AdminResetCenter() {
               <>
                 <Text style={s.body}>
                   {manifest.total_documents.toLocaleString("en-IN")} records will be saved to a
-                  .json file on this device. Restore it from the Restore card at the bottom of this screen.
+                  password-locked .slcbak file on this device. Restore it from the Restore card at the bottom of this screen.
                 </Text>
                 <View style={s.chipsWrap}>
                   {chips.map((c) => (
@@ -271,7 +275,7 @@ export default function AdminResetCenter() {
                   {!chips.length ? <Text style={s.personMeta}>Nothing stored for this target.</Text> : null}
                 </View>
                 <TouchableOpacity
-                  onPress={onDownload}
+                  onPress={() => setAskPw(true)}
                   disabled={!!busy || !chips.length}
                   style={[s.primaryBtn, (!!busy || !chips.length) && { opacity: 0.5 }]}
                   testID="reset-download"
@@ -346,6 +350,7 @@ export default function AdminResetCenter() {
             one-account / one-shop backup can be merged back right here. */}
         <Text style={[s.step, { marginTop: 8 }]}>RESTORE A BACKUP</Text>
         <BackupRestoreCard onDone={loadManifest} />
+        <BackupPasswordModal visible={askPw} onCancel={() => setAskPw(false)} onSubmit={(p) => { setAskPw(false); onDownload(p); }} />
 
         {result ? (
           <View style={s.resultBox} testID="reset-result">

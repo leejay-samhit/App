@@ -1,8 +1,9 @@
-import { Platform, Alert } from "react-native";
+import { Platform } from "react-native";
 // Use legacy API for cacheDirectory/writeAsStringAsync/EncodingType — still supported in v55.
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { getAuthToken, api } from "./api";
+import { notify } from "./notify";
 
 const BASE_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -22,14 +23,17 @@ export async function downloadPackedBackup(opts: {
   scope: "app" | "account";
   userId?: string;
   filename: string;
+  /** Locks the file (AES-256); never stored on the server. */
+  password: string;
   onProgress?: (msg: string) => void;
   /** Called once with the job id so the screen can offer a Cancel button. */
   onJobStarted?: (jobId: string) => void;
 }): Promise<{ ok: boolean; path?: string; bytes?: number; verified?: boolean; warnings?: string[]; result?: string }> {
-  const { scope, userId, filename, onProgress, onJobStarted } = opts;
+  const { scope, userId, filename, password, onProgress, onJobStarted } = opts;
   const { data: job } = await api.post<any>("/admin/backup/file/prepare", {
     scope,
     user_id: scope === "account" ? userId : undefined,
+    password,
   });
   onJobStarted?.(job.job_id);
   let status: any = null;
@@ -68,6 +72,7 @@ export async function downloadPackedBackup(opts: {
   const res = await downloadServerFile({
     path: `/admin/backup/file/jobs/${job.job_id}/download`,
     filename,
+    mimeType: "application/octet-stream",
     onProgress,
   });
   if (res.ok && packed && Number(res.bytes || 0) < packed) {
@@ -135,7 +140,7 @@ export async function downloadServerFile(opts: {
       setTimeout(() => { try { window.URL.revokeObjectURL(href); } catch {} }, 1500);
       return { ok: true, bytes: blob.size };
     } catch (e: any) {
-      Alert.alert("Download failed", e?.message || "Could not download the file.");
+      notify("Download failed", e?.message || "Could not download the file.");
       return { ok: false };
     }
   }
@@ -147,7 +152,7 @@ export async function downloadServerFile(opts: {
   // file is DELETED and reported as a failure instead of being kept.
   const dir = (FileSystem as any).cacheDirectory || (FileSystem as any).documentDirectory;
   if (!dir) {
-    Alert.alert("Save failed", "No writable storage is available on this device.");
+    notify("Save failed", "No writable storage is available on this device.");
     return { ok: false };
   }
   const dest = `${dir}${filename}`;
@@ -181,14 +186,14 @@ export async function downloadServerFile(opts: {
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(dest, { mimeType, dialogTitle: filename });
       } else {
-        Alert.alert("Saved", `File saved to: ${dest}`);
+        notify("Saved", `File saved to: ${dest}`);
       }
       return { ok: true, path: dest, bytes: saved, verified: !!promised };
     } catch (e: any) {
       lastError = e?.message || "Could not save the file.";
     }
   }
-  Alert.alert(
+  notify(
     "Download failed",
     `${lastError}\n\nThe file was not saved. Stay on Wi-Fi with the screen on and try again — ` +
     "the packed backup is still on the server, so a retry is quick.",
@@ -234,7 +239,7 @@ export async function downloadText(opts: {
       }, 1500);
       return { ok: true, method: "browser" };
     } catch (e: any) {
-      Alert.alert("Download failed", e?.message || "Could not start the file download.");
+      notify("Download failed", e?.message || "Could not start the file download.");
       return { ok: false, method: "browser" };
     }
   }
@@ -251,11 +256,11 @@ export async function downloadText(opts: {
     if (sharingAvailable) {
       await Sharing.shareAsync(path, { mimeType, dialogTitle: filename });
     } else {
-      Alert.alert("Saved", `File saved to: ${path}`);
+      notify("Saved", `File saved to: ${path}`);
     }
     return { ok: true, method: "share", path };
   } catch (e: any) {
-    Alert.alert("Save failed", e?.message || "Could not save the export.");
+    notify("Save failed", e?.message || "Could not save the export.");
     return { ok: false, method: "share" };
   }
 }

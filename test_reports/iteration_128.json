@@ -1,0 +1,46 @@
+{
+  "summary": "Frontend E2E (390x844 web preview) of Encrypted Backups. All requested flows PASS: (1) Admin → Data backups → File backup: 'Download backup file' opens backup-password-modal; 'Lock & prepare' disabled when empty / <8 chars / mismatched (mismatch message shown); a tap on the disabled button does nothing; Cancel closes the modal and clears the fields. A valid password packs a full app backup and downloads slangcart-app-backup-*.slcbak (29.9 MB). The result text says '✅ SUCCESS — verified full backup: 32,600 records across 99 collections (28.5 MB)... Locked with your password.' File starts with the SLCBAK1 magic and an AES-256-GCM/scrypt header, and has no readable data (the admin email does not appear in it). (2) Restore card: a plain .json is refused with 'This is not a password-locked Slangcart backup...'. A damaged .slcbak gives 'The file header is damaged'. A password under 8 characters gives 'Password needed'. A wrong password gives 'Wrong backup password'. Entering the correct password on the same file works without a second upload (16 chunks sent once, check called twice) and shows appbackup-preview with 32,600 records, the table chips, Merge/Wipe options and the PIN field. I did not run Wipe. (3) Reset centre, One account tab, with a TEST_ user: the password modal → account .slcbak download works and the Step 3 PIN appears. On restore, the preview shows the account scope and the Wipe option is hidden. A wrong Danger PIN gives 'Invalid Danger PIN'. The correct PIN (Danger PIN hash swapped temporarily, then put back) merges the backup back in: the user's changed name returned to its backed-up value. Spot checks: old POST /api/admin/backup/restore returns 410; prepare without a password returns 400. Problems found: a false error popup after a successful restore in the Reset centre, an out-of-date '.json' wording, results shown below the fold, and robustness gaps (endless polling, a stuck 'applying' job blocking all restores).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/backup/restore-file/{id}/check", "issue": "BadFile (damaged header) returns 422 but leaves the job in 'uploading' with its chunks stored. Only a later /start call cleans it up, after 24 h."},
+      {"endpoint": "POST /api/admin/backup/restore-file/{id}/check", "issue": "No limit on wrong-password attempts (they are only audited). Low risk because only super_admin can call it and scrypt N=32768 is slow, but consider a per-upload attempt cap."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/admin/reset-center.tsx: BackupRestoreCard onDone=loadManifest", "issue": "After a successful restore in the Reset centre with no account picked in Step 1 (the normal case when you open the screen just to restore), loadManifest calls /admin/backup/account/undefined/manifest. A false 'Couldn't read the data — User not found' popup then appears right after '✅ Restore complete'. Fix: only reload when mode==='app' or picked is set, e.g. onDone={() => { if (mode === 'app' || picked) loadManifest(); }}.", "testID": "appbackup-restore-result", "priority": "MEDIUM"},
+      {"component": "src/download.ts:142 downloadServerFile (web)", "issue": "On web, a failed fetch calls Alert.alert, which does nothing on react-native-web. The panel only sets a result when res.ok, so a failed download shows no message at all. Use notify() instead.", "testID": "appbackup-download", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin → Data backups → File backup (src/app-backup-panel.tsx:182-198)", "issues": ["The packing progress row and the SUCCESS result box sit at the very bottom of the ScrollView, below the Restore card. At 390x844 they are below the fold or partly hidden behind the tab bar, so after tapping 'Lock & prepare' the user sees only 'Packing…' on the button. Move progress/result directly under the Download button, or scroll to them."]},
+      {"screen": "Admin → Reset centre Step 2 (app/admin/reset-center.tsx ~line 266)", "issues": ["The wording still says 'records will be saved to a .json file on this device'. It should say a password-locked .slcbak file.", "The success text '✅ Backup saved — ... Restore it any time' does not say it is locked with the password, unlike the File backup panel. Keep the two consistent."]},
+      {"screen": "Restore preview", "issues": ["Grammar: '1 records in this file' / '1 records belonging to…' — singular case missing."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter136_locked_backups.py (existing, not re-run)"],
+  "action_items": [
+    "Reset centre: guard onDone so loadManifest is not called with picked=null in account/vendor mode (false 'User not found' popup after a successful restore).",
+    "BackupRestoreCard.poll() loops forever with no limit. If the backend restarts during the background check/apply (asyncio.create_task is lost), the status stays 'checking'/'applying' and the UI spins for ever with busy=true and no cancel. Add a max wait / stale detection.",
+    "Backend: a job stuck in 'applying' (e.g. backend restarted mid-restore) blocks every future restore with 409 'Another restore is running'. The 24 h cleanup explicitly skips status 'applying', so this never clears. Add a heartbeat/started_at staleness check, or mark orphaned 'applying' jobs as failed on startup.",
+    "Move the progress/result of the File backup panel next to the Download button (currently below the fold).",
+    "Update the Reset centre Step 2 wording from '.json file' to the locked .slcbak, and mention 'Locked with your password' in its success message.",
+    "src/download.ts web path: replace Alert.alert with notify() so download failures are visible on web.",
+    "Optional: on BadFile at /check, mark the job failed and delete its chunks; consider capping wrong-password attempts per upload."
+  ],
+  "critical_code_review_comments": [
+    "routes/backup.py restore_file_apply/_run: the 'applying' status is never recovered after a process restart, and restore_file_start cleanup excludes 'applying' → permanent restore lock (see action items).",
+    "src/backup-restore-card.tsx poll(): unbounded for(;;) with errors swallowed. A deleted/expired job (404) is polled for ever.",
+    "app-backup-panel.tsx header comment still describes 'one portable .json'. Out of date after the move to locked files.",
+    "Good: the server rejects non-SLCBAK files at chunk 0, so a plain .json fails fast after one piece; the password is not stored (the file header holds only salt/nonce/kdf params); account-scope apply is forced to merge on the server; uploads are reused across password retries."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (spot checks 2/2 pass)", "frontend": "95% — all requested flows pass; 1 medium UI bug (false error popup after a Reset centre restore)"},
+  "seed_data_creation": "Created a TEST_ user (test_iter137_177fba@example.com) directly in Mongo for the account backup/merge test, then deleted it by id. settings.danger_pin_hash was swapped temporarily to a test PIN and restored to the original hash (verified). Deleted the 7 restore-upload jobs and 31 chunks created during this run, by their ids. The 2 prepared backup files (full + account) created by the download tests are left on the server and expire after 24 h; they can also be cleared with the purge button.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: support@slangcart.com / $ADMIN_PASSWORD (env var). Web file picker: use page.expect_file_chooser around the click on [data-testid=appbackup-pick], then wait until appbackup-picked's innerText contains the new filename before filling the password. Without that wait you get a stale-file race in tests. Errors appear as window.alert/confirm dialogs (notify shim), so accept them with a dialog handler. A full app pack of about 30 MB takes about 20 s. To test Merge, use an account-scope backup from Reset centre → One account with a TEST_ user, and swap danger_pin_hash temporarily.",
+  "rca_of_issue": "False 'User not found' popup: reset-center.tsx passes onDone={loadManifest} to BackupRestoreCard. loadManifest builds `/admin/backup/account/${picked?.id}/manifest` without checking that picked is set. Repro: open Reset centre (One account tab), don't pick anyone, restore an account .slcbak with a valid PIN → '✅ Restore complete' then a 'Couldn't read the data — User not found' alert."
+}

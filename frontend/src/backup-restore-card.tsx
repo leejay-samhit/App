@@ -1,10 +1,12 @@
 /**
  * "Restore from a file" — shared by Admin → Data backups → File backup and
- * Admin → Danger zone → Reset centre, so a one-account / one-shop backup can
- * be merged back right where it was taken.
+ * Admin → Danger zone → Reset centre.
  *
- * Accepts the `slangcart.app-backup` envelope (full-app OR per-account scope)
- * and replays it collection by collection, chunked, behind the Danger PIN.
+ * Nov 2026 — only PASSWORD-LOCKED files (.slcbak) can be restored. The phone
+ * never decrypts or parses the file: it uploads the locked bytes in 2 MB
+ * pieces, the server checks the password and every encrypted segment, shows
+ * a preview, and replays it behind the Danger PIN. No file-size limit on the
+ * phone any more, because nothing is held in memory.
  */
 import React, { useCallback, useState } from "react";
 import {
@@ -19,193 +21,199 @@ import { api, formatApiError } from "./api";
 import { colors, radii } from "./theme";
 import { notify } from "./notify";
 
-const APP_FORMAT = "slangcart.app-backup";
-/** Image-heavy collections move in small pages so no request is huge. */
-const HEAVY = new Set(["products", "products_master_cache", "chat_messages", "offline_sales"]);
-const pageFor = (name: string) => (HEAVY.has(name) ? 25 : 200);
-/** A phone can't hold a multi-hundred-MB JSON string in memory. */
-const NATIVE_MAX_BYTES = 40 * 1024 * 1024;
-
-type Picked = {
-  counts: { name: string; count: number }[];
-  data: Record<string, any[]>;
-  takenAt?: string;
-  scope?: string;
-  account?: { id?: string; email?: string; name?: string } | null;
+type Picked = { uri: string; name: string; size: number; file?: any };
+type Preview = {
+  scope?: string; exported_at?: string; result?: string; total_documents: number;
+  account?: { id?: string; email?: string; name?: string };
+  collections: { name: string; count: number }[];
 };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function bytesToB64(buf: ArrayBuffer): string {
+  const b = new Uint8Array(buf);
+  let s = "";
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  // @ts-ignore — btoa exists on web
+  return btoa(s);
+}
+
+async function readPiece(f: Picked, start: number, length: number): Promise<string> {
+  if (Platform.OS === "web") {
+    const blob = f.file ?? (await (await fetch(f.uri)).blob());
+    return bytesToB64(await blob.slice(start, start + length).arrayBuffer());
+  }
+  return FileSystem.readAsStringAsync(f.uri, {
+    encoding: FileSystem.EncodingType.Base64, position: start, length,
+  } as any);
+}
+
+async function poll(id: string, until: string[], onTick?: (j: any) => void): Promise<any> {
+  // ~60 min ceiling so a lost job never spins for ever.
+  for (let i = 0; i < 2400; i++) {
+    await sleep(1500);
+    try {
+      const { data } = await api.get<any>(`/admin/backup/restore-file/${id}`);
+      onTick?.(data);
+      if (until.includes(data.status)) return data;
+    } catch { /* network blip — keep polling */ }
+  }
+  throw new Error("The server stopped reporting progress. Check the result in a minute and try again if needed.");
+}
 
 export function BackupRestoreCard({ onDone }: { onDone?: () => void }) {
   const [file, setFile] = useState<Picked | null>(null);
+  const [password, setPassword] = useState("");
+  const [uploadId, setUploadId] = useState("");
+  const [preview, setPreview] = useState<Preview | null>(null);
   const [mode, setMode] = useState<"merge" | "wipe">("merge");
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [result, setResult] = useState("");
 
+  const reset = () => { setFile(null); setPassword(""); setUploadId(""); setPreview(null); setPin(""); };
+
   const onPick = useCallback(async () => {
     setResult("");
     try {
-      const res = await DocumentPicker.getDocumentAsync({
-        type: ["application/json", "text/plain", "*/*"],
-        copyToCacheDirectory: true,
-        multiple: false,
-      });
+      const res = await DocumentPicker.getDocumentAsync({ type: "*/*", copyToCacheDirectory: true, multiple: false });
       if (res.canceled) return;
-      const asset = res.assets?.[0];
-      if (!asset) return;
-      let text = "";
-      if (Platform.OS === "web") {
-        const f: any = (asset as any).file;
-        text = f?.text ? await f.text() : await (await fetch(asset.uri)).text();
-      } else {
-        const info: any = await FileSystem.getInfoAsync(asset.uri, { size: true } as any);
-        if (info?.size && info.size > NATIVE_MAX_BYTES) {
-          notify(
-            "File too large for a phone",
-            `This backup is ${(info.size / 1024 / 1024).toFixed(0)} MB. Phones run out of ` +
-            `memory reading a file that size — open the admin panel in a browser on a ` +
-            `computer and restore it from there. One-account and one-shop backups are ` +
-            `small enough to restore here.`,
-          );
-          return;
-        }
-        text = await FileSystem.readAsStringAsync(asset.uri);
+      const a: any = res.assets?.[0];
+      if (!a) return;
+      let size = Number(a.size || a.file?.size || 0);
+      if (!size && Platform.OS !== "web") {
+        const info: any = await FileSystem.getInfoAsync(a.uri, { size: true } as any);
+        size = Number(info?.size || 0);
       }
-      const json = JSON.parse(text);
-      if (json?.format !== APP_FORMAT) throw new Error("This isn't a Slangcart backup file.");
-      const data: Record<string, any[]> = json.collections || {};
-      const counts = Object.keys(data).sort().map((name) => ({ name, count: (data[name] || []).length }));
-      setFile({ counts, data, takenAt: json.exported_at, scope: json.scope, account: json.account });
+      if (!size) throw new Error("The file is empty.");
+      reset();
+      setFile({ uri: a.uri, name: a.name || "backup", size, file: a.file });
     } catch (e: any) {
-      notify("Couldn't read the file", e?.message || "Pick a .json backup file.");
+      notify("Couldn't open the file", e?.message || "Pick a .slcbak backup file.");
     }
   }, []);
 
-  const doRestore = useCallback(async () => {
+  const onCheck = useCallback(async () => {
     if (!file) return;
-    setBusy(true); setResult(""); setProgress("Starting…");
-    const summary: string[] = [];
+    if (password.length < 8) { notify("Password needed", "Enter the password this backup was locked with."); return; }
+    setBusy(true); setResult(""); setPreview(null);
     try {
-      for (const { name, count } of file.counts) {
-        const rows = file.data[name] || [];
-        const limit = pageFor(name);
-        if (rows.length === 0) {
-          // A wipe restore must still clear collections the file has empty —
-          // but ONLY for a full-app file. Wiping a whole collection from a
-          // single-account backup would delete everyone else's data.
-          if (mode === "wipe" && file.scope !== "account") {
-            await api.post("/admin/backup/restore", { collection: name, docs: [], mode, first_chunk: true, danger_pin: pin });
-          }
-          continue;
-        }
-        let done = 0;
-        let imgOk = 0;
-        let imgFail = 0;
-        let imgDeferred = 0;
-        const imgReasons: string[] = [];
-        for (let i = 0; i < rows.length; i += limit) {
-          const r = await api.post<any>("/admin/backup/restore", {
-            collection: name,
-            docs: rows.slice(i, i + limit),
-            // An account-scoped file is always merged — see above.
-            mode: file.scope === "account" ? "merge" : mode,
-            first_chunk: i === 0,
-            danger_pin: pin,
-          });
-          done += (r.data?.inserted || 0) + (r.data?.upserted || 0);
-          imgOk += Number(r.data?.images_imported || 0);
-          imgFail += Number(r.data?.images_failed || 0);
-          imgDeferred += Number(r.data?.images_deferred || 0);
-          (r.data?.image_failures || []).forEach((f: any) => {
-            if (imgReasons.length < 8 && f?.url) {
-              imgReasons.push(`${f.product ? `${f.product}: ` : ""}${f.url} — ${f.reason || "unknown"}`);
+      let id = uploadId;
+      if (!id) {
+        const { data } = await api.post<any>("/admin/backup/restore-file/start", { size: file.size });
+        id = data.upload_id;
+        const piece = Number(data.piece_bytes);
+        const total = Math.ceil(file.size / piece);
+        for (let seq = 0; seq < total; seq++) {
+          setProgress(`Uploading the locked file… ${seq + 1}/${total}`);
+          const b64 = await readPiece(file, seq * piece, Math.min(piece, file.size - seq * piece));
+          let tries = 0;
+          for (;;) {
+            try { await api.post(`/admin/backup/restore-file/${id}/chunk`, { seq, data: b64 }); break; } catch (e: any) {
+              if (e?.response?.status || ++tries >= 3) throw e;
+              await sleep(1500 * tries);
             }
-          });
-          setProgress(`${name}: ${Math.min(i + limit, rows.length)} / ${rows.length}`);
-        }
-        summary.push(`${name}: ${done}/${count}`);
-        // Jun 2026 — images are reported SEPARATELY from documents, with the
-        // failing URLs listed, so a silent photo loss is impossible.
-        if (name === "products" && (imgOk || imgFail || imgDeferred)) {
-          summary.push(
-            `  photos stored: ${imgOk}` +
-            (imgFail ? ` · failed: ${imgFail}` : "") +
-            (imgDeferred ? ` · ${imgDeferred} product(s) queued, finishing in the background` : ""),
-          );
-          imgReasons.forEach((line) => summary.push(`  ⚠️ ${line}`));
-          if (imgFail > imgReasons.length) {
-            summary.push(`  …and ${imgFail - imgReasons.length} more. Use Products → Fix product photos to retry.`);
           }
         }
+        setUploadId(id);
       }
-      const applied = file.scope === "account" ? "merged back" : (mode === "wipe" ? "wiped & replaced" : "merged");
-      setResult(`✅ Restore complete (${applied}).\n${summary.join("\n")}`);
-      setFile(null); setPin("");
+      setProgress("Checking the password and every part of the file…");
+      await api.post(`/admin/backup/restore-file/${id}/check`, { password });
+      const j = await poll(id, ["checked", "check_failed"]);
+      if (j.status !== "checked") throw new Error(j.error || "The file could not be checked.");
+      setPreview(j.preview);
+    } catch (e) {
+      notify("Couldn't open this backup", formatApiError(e));
+    } finally { setBusy(false); setProgress(""); }
+  }, [file, password, uploadId]);
+
+  const accountScoped = preview?.scope === "account";
+
+  const doRestore = useCallback(async () => {
+    if (!uploadId) return;
+    setBusy(true); setResult(""); setProgress("Starting the restore…");
+    try {
+      await api.post(`/admin/backup/restore-file/${uploadId}/apply`, { password, danger_pin: pin, mode });
+      const j = await poll(uploadId, ["done", "done_with_errors", "failed"], (d) => {
+        const p = d.progress || {};
+        setProgress(`Restoring… ${p.collections_done || 0}/${preview?.collections.length || "?"} tables${p.collection ? ` · ${p.collection}` : ""}`);
+      });
+      const lines = Object.entries(j.summary || {}).filter(([, n]) => Number(n) > 0).map(([n, c]) => `${n}: ${c}`);
+      const failed = Object.entries(j.failed || {}).map(([n, err]) => `⚠️ ${n}: ${err}`);
+      if (j.status === "failed") throw new Error(j.error || "Restore failed");
+      setResult(`${j.status === "done" ? "✅ Restore complete" : "⚠️ Restore finished with errors"} (${j.mode === "wipe" ? "wiped & replaced" : "merged"}).\n${[...failed, ...lines].join("\n")}`);
+      reset();
       onDone?.();
     } catch (e) {
       notify("Restore failed", formatApiError(e));
     } finally { setBusy(false); setProgress(""); }
-  }, [file, mode, pin, onDone]);
+  }, [uploadId, password, pin, mode, preview, onDone]);
 
   const confirmRestore = useCallback(() => {
-    if (!file) return;
-    if (!/^[0-9]{6}$/.test(pin)) {
-      notify("Danger PIN required", "Enter your 6-digit Danger PIN to confirm.");
-      return;
-    }
-    const total = file.counts.reduce((a, c) => a + c.count, 0);
-    const accountScoped = file.scope === "account";
+    if (!preview) return;
+    if (!/^[0-9]{6}$/.test(pin)) { notify("Danger PIN required", "Enter your 6-digit Danger PIN to confirm."); return; }
+    const total = preview.total_documents.toLocaleString("en-IN");
     notify(
+      accountScoped ? "Restore this account?" : mode === "wipe" ? "Wipe and replace everything?" : "Merge this backup in?",
       accountScoped
-        ? "Restore this account?"
-        : mode === "wipe" ? "Wipe and replace everything?" : "Merge this backup in?",
-      accountScoped
-        ? `${total.toLocaleString("en-IN")} records belonging to ${file.account?.email || file.account?.name || "this account"} are added back or updated. Nobody else's data is touched.`
+        ? `${total} records belonging to ${preview.account?.email || preview.account?.name || "this account"} are added back or updated. Nobody else's data is touched.`
         : mode === "wipe"
-          ? `Every record in the collections listed in this file is deleted first, then ${total.toLocaleString("en-IN")} records are restored. This cannot be undone.`
-          : `${total.toLocaleString("en-IN")} records are added or updated by id. Existing records not in the file are left alone.`,
+          ? `Every record in the tables in this file is deleted first, then ${total} records are restored. This cannot be undone.`
+          : `${total} records are added or updated by id. Existing records not in the file are left alone.`,
       [
         { text: "Cancel", style: "cancel" },
-        {
-          text: accountScoped ? "Restore account" : mode === "wipe" ? "Wipe & restore" : "Merge",
-          style: !accountScoped && mode === "wipe" ? "destructive" : "default",
-          onPress: doRestore,
-        },
+        { text: accountScoped ? "Restore account" : mode === "wipe" ? "Wipe & restore" : "Merge",
+          style: !accountScoped && mode === "wipe" ? "destructive" : "default", onPress: doRestore },
       ],
     );
-  }, [file, mode, pin, doRestore]);
-
-  const accountScoped = file?.scope === "account";
+  }, [preview, pin, mode, accountScoped, doRestore]);
 
   return (
     <View style={styles.card}>
       <View style={styles.cardHead}>
         <Feather name="upload-cloud" size={18} color={colors.primary} />
-        <Text style={styles.cardTitle}>Restore from a file</Text>
+        <Text style={styles.cardTitle}>Restore from a locked file</Text>
       </View>
       <Text style={styles.cardBody}>
-        Works with a full-app backup or a single account / shop backup. Wallet
-        balances and history are restored exactly as they appear in the file —
-        nothing is recalculated and no payouts are re-triggered.
+        Only password-locked backups (.slcbak) can be restored. Wallet balances and
+        history come back exactly as they are in the file — nothing is recalculated
+        and no payouts are re-triggered.
       </Text>
       <TouchableOpacity onPress={onPick} disabled={busy} style={[styles.secondaryBtn, busy && { opacity: 0.5 }]} testID="appbackup-pick">
         <Feather name="file-plus" size={16} color={colors.primary} />
         <Text style={styles.secondaryBtnText}>{file ? "Choose a different file" : "Choose backup file"}</Text>
       </TouchableOpacity>
 
-      {file ? (
+      {file && !preview ? (
         <View style={styles.pickedBox} testID="appbackup-picked">
+          <Text style={styles.pickedTitle}>{file.name}</Text>
+          <Text style={styles.pickedMeta}>{(file.size / 1048576).toFixed(1)} MB</Text>
+          <Text style={styles.fieldLabel}>BACKUP PASSWORD</Text>
+          <TextInput
+            value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false}
+            placeholder="The password used to lock this file" placeholderTextColor={colors.textMuted}
+            style={styles.textInput} testID="appbackup-password"
+          />
+          <TouchableOpacity onPress={onCheck} disabled={busy} style={[styles.primaryBtn, busy && { opacity: 0.5 }]} testID="appbackup-check">
+            {busy ? <ActivityIndicator color="#fff" size="small" /> : <Feather name="unlock" size={16} color="#fff" />}
+            <Text style={styles.primaryBtnText}>Unlock & check file</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {preview ? (
+        <View style={styles.pickedBox} testID="appbackup-preview">
           <Text style={styles.pickedTitle}>
-            {file.counts.reduce((a, c) => a + c.count, 0).toLocaleString("en-IN")} records in this file
+            {preview.total_documents.toLocaleString("en-IN")} {preview.total_documents === 1 ? "record" : "records"} in this file
           </Text>
           <Text style={styles.pickedMeta}>
-            {accountScoped
-              ? `One account / shop · ${file.account?.email || file.account?.name || "unknown"}`
-              : "Full app backup"}
-            {file.takenAt ? ` · taken ${new Date(file.takenAt).toLocaleString()}` : ""}
+            {accountScoped ? `One account / shop · ${preview.account?.email || preview.account?.name || "unknown"}` : "Full app backup"}
+            {preview.exported_at ? ` · taken ${new Date(preview.exported_at).toLocaleString()}` : ""}
+            {preview.result && preview.result !== "SUCCESS" ? ` · ⚠️ ${preview.result} backup` : " · ✅ verified"}
           </Text>
           <View style={styles.chipsWrap}>
-            {file.counts.filter((c) => c.count > 0).map((c) => (
+            {preview.collections.filter((c) => c.count > 0).map((c) => (
               <View key={c.name} style={styles.chip}>
                 <Text style={styles.chipName}>{c.name}</Text>
                 <Text style={styles.chipCount}>{c.count.toLocaleString("en-IN")}</Text>
@@ -222,20 +230,12 @@ export function BackupRestoreCard({ onDone }: { onDone?: () => void }) {
             <>
               <Text style={styles.fieldLabel}>HOW SHOULD IT APPLY?</Text>
               <View style={styles.modeRow}>
-                <TouchableOpacity
-                  onPress={() => setMode("merge")}
-                  style={[styles.modeBtn, mode === "merge" && styles.modeBtnActive]}
-                  testID="appbackup-mode-merge"
-                >
+                <TouchableOpacity onPress={() => setMode("merge")} style={[styles.modeBtn, mode === "merge" && styles.modeBtnActive]} testID="appbackup-mode-merge">
                   <Feather name="plus-circle" size={15} color={mode === "merge" ? colors.primary : colors.textMuted} />
                   <Text style={[styles.modeBtnTitle, mode !== "merge" && { color: colors.textMuted }]}>Merge</Text>
                   <Text style={styles.modeBtnHint}>Add / update by id, keep the rest</Text>
                 </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => setMode("wipe")}
-                  style={[styles.modeBtn, mode === "wipe" && styles.modeBtnDanger]}
-                  testID="appbackup-mode-wipe"
-                >
+                <TouchableOpacity onPress={() => setMode("wipe")} style={[styles.modeBtn, mode === "wipe" && styles.modeBtnDanger]} testID="appbackup-mode-wipe">
                   <Feather name="refresh-cw" size={15} color={mode === "wipe" ? "#B3261E" : colors.textMuted} />
                   <Text style={[styles.modeBtnTitle, { color: mode === "wipe" ? "#B3261E" : colors.textMuted }]}>Wipe & replace</Text>
                   <Text style={styles.modeBtnHint}>Delete current data, then restore</Text>
@@ -248,23 +248,16 @@ export function BackupRestoreCard({ onDone }: { onDone?: () => void }) {
           <TextInput
             value={pin}
             onChangeText={(v) => setPin(v.replace(/[^0-9]/g, "").slice(0, 6))}
-            secureTextEntry
-            keyboardType="number-pad"
-            maxLength={6}
-            placeholder="••••••"
-            placeholderTextColor={colors.textMuted}
-            style={styles.pinInput}
-            testID="appbackup-pin"
+            secureTextEntry keyboardType="number-pad" maxLength={6}
+            placeholder="••••••" placeholderTextColor={colors.textMuted}
+            style={styles.pinInput} testID="appbackup-pin"
           />
           <TouchableOpacity
-            onPress={confirmRestore}
-            disabled={busy}
+            onPress={confirmRestore} disabled={busy}
             style={[styles.primaryBtn, !accountScoped && mode === "wipe" && { backgroundColor: "#B3261E" }, busy && { opacity: 0.5 }]}
             testID="appbackup-restore"
           >
-            {busy
-              ? <ActivityIndicator color="#fff" size="small" />
-              : <Feather name="rotate-ccw" size={16} color="#fff" />}
+            {busy ? <ActivityIndicator color="#fff" size="small" /> : <Feather name="rotate-ccw" size={16} color="#fff" />}
             <Text style={styles.primaryBtnText}>
               {accountScoped ? "Restore this account" : mode === "wipe" ? "Wipe & restore" : "Merge into app"}
             </Text>
@@ -331,6 +324,10 @@ const styles = StyleSheet.create({
   modeBtnDanger: { borderColor: "#B3261E", backgroundColor: "#FCE9E5" },
   modeBtnTitle: { fontSize: 12.5, fontWeight: "800", color: colors.primary, textAlign: "center" },
   modeBtnHint: { fontSize: 10, color: colors.textMuted, textAlign: "center" },
+  textInput: {
+    backgroundColor: colors.surface, borderRadius: radii.input, borderWidth: 1, borderColor: colors.border,
+    paddingHorizontal: 12, minHeight: 46, color: colors.textMain, marginBottom: 12,
+  },
   pinInput: {
     backgroundColor: colors.surface, borderRadius: radii.input, borderWidth: 1, borderColor: colors.border,
     paddingVertical: 14, textAlign: "center", letterSpacing: 8, fontWeight: "800",

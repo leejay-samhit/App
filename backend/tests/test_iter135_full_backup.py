@@ -28,6 +28,7 @@ RUN = uuid.uuid4().hex[:6]
 RESTORE_DB = f"{ENV['DB_NAME']}_restoretest_{RUN}"
 EMPTY, BIG, MIXED = f"zz_i135_empty_{RUN}", f"zz_i135_big_{RUN}", f"zz_i135_mixed_{RUN}"
 S = {}
+PW = "i135-test-pass"
 
 
 def admin_h():
@@ -45,7 +46,7 @@ def user_h(tag, **extra):
 
 
 def run_backup(h):
-    r = requests.post(f"{API}/admin/backup/file/prepare", headers=h, json={"scope": "app"}, timeout=60)
+    r = requests.post(f"{API}/admin/backup/file/prepare", headers=h, json={"scope": "app", "password": PW}, timeout=60)
     assert r.status_code == 200, r.text
     jid = r.json()["job_id"]
     for _ in range(200):
@@ -68,7 +69,9 @@ def setup():
     S["jid"], S["job"] = run_backup(S["admin"])
     r = requests.get(f"{API}/admin/backup/file/jobs/{S['jid']}/download", headers=S["admin"], timeout=300)
     S["raw"], S["dl_headers"] = r.content, r.headers
-    S["file"] = json.loads(r.content)
+    from core.backup_crypto import open_stream
+    _, plain = open_stream([r.content], PW)
+    S["file"] = json.loads(b"".join(plain))
     yield
     # Test-only artefacts: three scratch collections, the isolated restore DB, test users.
     for c in (EMPTY, BIG, MIXED):
@@ -169,7 +172,7 @@ def test_restore_refuses_non_empty_target():
 
 def test_unauthorised_users_blocked():
     for h in (S["cust"], S["vendor"]):
-        assert requests.post(f"{API}/admin/backup/file/prepare", headers=h, json={}, timeout=20).status_code == 403
+        assert requests.post(f"{API}/admin/backup/file/prepare", headers=h, json={"password": PW}, timeout=20).status_code == 403
         assert requests.get(f"{API}/admin/backup/file/jobs/{S['jid']}/download", headers=h, timeout=20).status_code == 403
         assert requests.get(f"{API}/admin/backup/history", headers=h, timeout=20).status_code == 403
         assert requests.post(f"{API}/admin/backup/restore", headers=h, json={"collection": "users", "docs": []}, timeout=20).status_code == 403
@@ -178,7 +181,7 @@ def test_unauthorised_users_blocked():
 
 def test_concurrent_backup_requests_only_one_runs():
     def go(_):
-        return requests.post(f"{API}/admin/backup/file/prepare", headers=S["admin"], json={"scope": "app"}, timeout=60).status_code
+        return requests.post(f"{API}/admin/backup/file/prepare", headers=S["admin"], json={"scope": "app", "password": PW}, timeout=60).status_code
     with cf.ThreadPoolExecutor(3) as ex:
         codes = list(ex.map(go, range(3)))
     assert codes.count(200) >= 1 and codes.count(200) + codes.count(409) == 3
