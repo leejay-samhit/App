@@ -3271,3 +3271,6 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 
 ## Nov 2026 — Password-locked backups
 - core/backup_crypto.py (AES-256-GCM segments, scrypt, password never stored). Prepare requires password (>=8). Files are .slcbak. Plain dump/file endpoints + old /admin/backup/restore return 410. New server-side restore: /admin/backup/restore-file/{start,chunk,check,apply} (2 MB base64 pieces, preview, Danger PIN, account=merge only, 5 wrong passwords limit, stale job expiry). Tests iter136 9/9.
+
+## Nov 2026 — Live backup 8.3 GB fix
+- Full backup excludes product_image_files (status separate_file); photos via scope "photos" parts (~400 MB raw each, GET /admin/backup/photos/plan). Old-chunk cleanup moved to background (first-tap 500). Audit index can no longer fail a request. Chunk writes retried. Reset can continue without backup (backup_skipped, audited reset.without_backup). Tests iter136 11/11.

@@ -163,3 +163,33 @@ def test_wrong_password_limit_and_stale_apply_cleared():
     j = requests.get(f"{API}/admin/backup/restore-file/{sid}", headers=S["h"], timeout=30).json()
     assert j["status"] == "failed" and "server restart" in j["error"]
     MDB.backup_restore_jobs.delete_one({"id": sid})
+
+
+def test_full_backup_keeps_photos_separate_and_photo_parts_work():
+    plan = requests.get(f"{API}/admin/backup/photos/plan", headers=S["h"], timeout=30).json()
+    assert plan["total"] == MDB.product_image_files.estimated_document_count()
+    assert len(plan["parts"]) >= (1 if plan["total"] else 0)
+    if not plan["total"]:
+        return
+    r = requests.post(f"{API}/admin/backup/file/prepare", headers=S["h"], timeout=60,
+                      json={"scope": "photos", "part": 1, "password": PW})
+    assert r.status_code == 200, r.text
+    j = wait(f"/admin/backup/file/jobs/{r.json()['job_id']}", ("ready", "incomplete", "failed"), S["h"], tries=300)
+    assert j["status"] == "ready", j
+    raw = requests.get(f"{API}/admin/backup/file/jobs/{j['id']}/download", headers=S["h"], timeout=300).content
+    import json as _j
+    data = _j.loads(b"".join(bc.open_stream([raw], PW)[1]))
+    assert data["scope"] == "photos" and list(data["collections"]) == ["product_image_files"]
+    assert len(data["collections"]["product_image_files"]) == plan["parts"][0]["approx_count"]
+    bad = requests.post(f"{API}/admin/backup/file/prepare", headers=S["h"], timeout=30,
+                        json={"scope": "photos", "part": 999, "password": PW})
+    assert bad.status_code == 400
+
+
+def test_reset_without_backup_needs_explicit_skip():
+    body = {"danger_pin": PIN, "user_id": UID, "mode": "clear"}
+    r = requests.post(f"{API}/admin/system/account-reset", headers=S["h"], json=body, timeout=60)
+    assert r.status_code == 400
+    r = requests.post(f"{API}/admin/system/account-reset", headers=S["h"], json={**body, "backup_skipped": True}, timeout=60)
+    assert r.status_code == 200, r.text
+    assert MDB.audit_logs.find_one({"action": "reset.without_backup"}, sort=[("_id", -1)])

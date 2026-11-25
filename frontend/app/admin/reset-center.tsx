@@ -26,6 +26,7 @@ import { colors, radii, spacing } from "../../src/theme";
 import { downloadPackedBackup } from "../../src/download";
 import { BackupRestoreCard } from "../../src/backup-restore-card";
 import { BackupPasswordModal } from "../../src/backup-password-modal";
+import { PhotoBackupCard } from "../../src/photo-backup-card";
 import { notify } from "../../src/notify";
 
 type Mode = "account" | "vendor" | "app";
@@ -51,9 +52,13 @@ export default function AdminResetCenter() {
   const [phrase, setPhrase] = useState("");
   const [result, setResult] = useState("");
   const [askPw, setAskPw] = useState(false);
+  // Owner's choice (Nov 2026): if the backup fails, the reset can still go
+  // ahead after an explicit "continue without a backup" confirmation.
+  const [backupFailed, setBackupFailed] = useState(false);
+  const [skipped, setSkipped] = useState(false);
 
   /** Any change of target invalidates the "backup downloaded" gate. */
-  const resetGate = () => { setDownloaded(false); setResult(""); setManifest(null); };
+  const resetGate = () => { setDownloaded(false); setSkipped(false); setBackupFailed(false); setResult(""); setManifest(null); };
 
   const search = useCallback(async () => {
     setSearching(true);
@@ -94,7 +99,7 @@ export default function AdminResetCenter() {
   // file then downloads in seconds.
   const onDownload = useCallback(async (password: string) => {
     if (!manifest) return;
-    setBusy("download"); setResult("");
+    setBusy("download"); setResult(""); setBackupFailed(false);
     try {
       const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
       const label = mode === "app"
@@ -110,7 +115,8 @@ export default function AdminResetCenter() {
         password,
         onProgress: (m) => setProgress(`${m}\n(you can leave the app — it keeps running)`),
       });
-      if (res.ok) {
+      if (!res.ok) throw new Error("The backup file did not finish downloading.");
+      {
         setDownloaded(true);
         const mb = res.bytes ? ` (${(res.bytes / 1024 / 1024).toFixed(1)} MB)` : "";
         setResult(
@@ -119,9 +125,21 @@ export default function AdminResetCenter() {
         );
       }
     } catch (e) {
-      notify("Backup failed", formatApiError(e));
+      setBackupFailed(true);
+      notify("Backup failed", `${formatApiError(e)}\n\nYou can try again, or continue the reset without a backup.`);
     } finally { setBusy(""); setProgress(""); }
   }, [manifest, mode, picked]);
+
+  const continueWithoutBackup = useCallback(() => {
+    notify(
+      "Continue without a backup?",
+      "Nothing will be saved first. Anything you delete can NOT be brought back. Only do this if you accept losing the data.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Continue without backup", style: "destructive", onPress: () => setSkipped(true) },
+      ],
+    );
+  }, []);
 
   // ── Destructive actions ─────────────────────────────────────────────────
   const runReset = useCallback(async (accountMode?: "clear" | "delete") => {
@@ -130,30 +148,30 @@ export default function AdminResetCenter() {
       let data: any;
       if (mode === "app") {
         ({ data } = await api.post("/admin/system/wipe-all", {
-          danger_pin: pin, confirm_phrase: phrase.trim().toUpperCase(), backup_downloaded: true,
+          danger_pin: pin, confirm_phrase: phrase.trim().toUpperCase(), backup_downloaded: downloaded, backup_skipped: skipped && !downloaded,
         }));
       } else if (mode === "vendor") {
         ({ data } = await api.post("/admin/system/reset-shop-products", {
-          danger_pin: pin, vendor_id: picked?.id, backup_downloaded: true,
+          danger_pin: pin, vendor_id: picked?.id, backup_downloaded: downloaded, backup_skipped: skipped && !downloaded,
         }));
       } else {
         ({ data } = await api.post("/admin/system/account-reset", {
-          danger_pin: pin, user_id: picked?.id, mode: accountMode || "clear", backup_downloaded: true,
+          danger_pin: pin, user_id: picked?.id, mode: accountMode || "clear", backup_downloaded: downloaded, backup_skipped: skipped && !downloaded,
         }));
       }
       const s = data?.summary || {};
       const total = Object.values(s).reduce((a: number, b: any) => a + (Number(b) || 0), 0);
-      setResult(`✅ Done — ${total.toLocaleString("en-IN")} records cleared.\n${Object.entries(s).slice(0, 8).map(([k, v]) => `• ${k.replace(/_/g, " ")}: ${v}`).join("\n")}`);
-      setPin(""); setPhrase(""); setDownloaded(false);
-      loadManifest();
+      setResult(`✅ Done — ${total.toLocaleString("en-IN")} ${total === 1 ? "record" : "records"} cleared.\n${Object.entries(s).slice(0, 8).map(([k, v]) => `• ${k.replace(/_/g, " ")}: ${v}`).join("\n")}`);
+      setPin(""); setPhrase(""); setDownloaded(false); setSkipped(false); setBackupFailed(false);
+      if (accountMode === "delete") { setPicked(null); setManifest(null); search(); } else loadManifest();
     } catch (e) {
       notify("Reset failed", formatApiError(e));
     } finally { setBusy(""); }
-  }, [mode, pin, phrase, picked, loadManifest]);
+  }, [mode, pin, phrase, picked, loadManifest, downloaded, skipped, search]);
 
   const confirmReset = useCallback((accountMode?: "clear" | "delete") => {
     if (!/^[0-9]{6}$/.test(pin)) { notify("Danger PIN required", "Enter your 6-digit Danger PIN."); return; }
-    if (!downloaded) { notify("Download the backup first", "The reset stays locked until the backup file is on your device."); return; }
+    if (!downloaded && !skipped) { notify("Download the backup first", "The reset stays locked until the backup file is on your device."); return; }
     if (mode === "app" && phrase.trim().toUpperCase() !== "RESET") {
       notify("Type RESET", 'Please type RESET (capitals) to confirm a full wipe.');
       return;
@@ -169,7 +187,7 @@ export default function AdminResetCenter() {
         { text: "Yes, reset", style: "destructive", onPress: () => runReset(accountMode) },
       ],
     );
-  }, [pin, phrase, downloaded, mode, picked, runReset]);
+  }, [pin, phrase, downloaded, skipped, mode, picked, runReset]);
 
   const targetReady = mode === "app" || !!picked;
   const chips = useMemo(() => (manifest?.collections || []).filter((c) => c.count > 0), [manifest]);
@@ -283,15 +301,27 @@ export default function AdminResetCenter() {
                   {busy === "download" ? <ActivityIndicator color="#fff" size="small" /> : <Feather name="download" size={16} color="#fff" />}
                   <Text style={s.primaryBtnText}>{downloaded ? "Download again" : "Download backup"}</Text>
                 </TouchableOpacity>
+                {backupFailed && !downloaded && !skipped ? (
+                  <TouchableOpacity onPress={continueWithoutBackup} disabled={!!busy} style={[s.skipBtn, !!busy && { opacity: 0.5 }]} testID="reset-skip-backup">
+                    <Feather name="alert-triangle" size={15} color="#B3261E" />
+                    <Text style={s.skipBtnText}>Continue reset without a backup</Text>
+                  </TouchableOpacity>
+                ) : null}
+                {mode === "app" ? <PhotoBackupCard /> : null}
               </>
             ) : null}
           </View>
         ) : null}
 
         {/* 3 — confirm + wipe */}
-        {targetReady && downloaded ? (
+        {targetReady && (downloaded || skipped) ? (
           <View style={[s.card, s.cardDanger]}>
             <Text style={[s.step, { color: "#B3261E" }]}>STEP 3 · CONFIRM</Text>
+            {skipped && !downloaded ? (
+              <Text style={s.skipWarn} testID="reset-no-backup-warning">
+                ⚠️ No backup was saved. This reset cannot be undone.
+              </Text>
+            ) : null}
             <Text style={s.label}>6-DIGIT DANGER PIN</Text>
             <TextInput
               value={pin}
@@ -436,4 +466,10 @@ const s = StyleSheet.create({
     padding: 12, borderRadius: 14, backgroundColor: colors.brand100,
     borderWidth: 1, borderColor: colors.border,
   },
+  skipBtn: {
+    flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", minHeight: 48, marginTop: 10,
+    borderRadius: radii.button, borderWidth: 1, borderColor: "#B3261E",
+  },
+  skipBtnText: { color: "#B3261E", fontWeight: "800" },
+  skipWarn: { color: "#B3261E", fontWeight: "700", fontSize: 13, marginBottom: 8 },
 });

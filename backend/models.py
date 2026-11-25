@@ -348,6 +348,9 @@ class WipeAllRequest(BaseModel):
     # Sep 2026 — the admin must download the .json backup before a wipe;
     # restores are file-based only (no in-app one-click restore).
     backup_downloaded: bool = False
+    # Nov 2026 — owner's choice: if the backup fails, the admin may continue
+    # the reset anyway after an explicit second confirmation (audited).
+    backup_skipped: bool = False
 
 
 class SettingsUpdate(BaseModel):

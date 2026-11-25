@@ -3460,6 +3460,7 @@ class ResetShopRequest(BaseModel):
     # Sep 2026 — scoped reset: WHICH vendor's shop are we clearing?
     vendor_id: str
     backup_downloaded: bool = False
+    backup_skipped: bool = False
 
 
 class AccountResetRequest(BaseModel):
@@ -3467,6 +3468,7 @@ class AccountResetRequest(BaseModel):
     user_id: str
     mode: str = "clear"          # "clear" (keep the login) | "delete"
     backup_downloaded: bool = False
+    backup_skipped: bool = False
 
 
 # Sep 2026 — Danger-zone policy change (owner's decision):
@@ -3502,7 +3504,14 @@ async def admin_reset_shop_products(
     if not await verify_danger_pin(payload.danger_pin):
         raise HTTPException(status_code=401, detail="Invalid Danger PIN")
     if not payload.backup_downloaded:
-        raise HTTPException(status_code=400, detail=_BACKUP_REQUIRED_MSG)
+        if not payload.backup_skipped:
+            raise HTTPException(status_code=400, detail=_BACKUP_REQUIRED_MSG)
+        try:
+            await _audit_log(admin, "reset.without_backup", "system",
+                             getattr(payload, "user_id", None) or getattr(payload, "vendor_id", None) or "whole-app",
+                             {"type": type(payload).__name__})
+        except Exception:
+            pass
 
     vendor = await db.users.find_one({"id": payload.vendor_id}, {"_id": 0})
     if not vendor:
@@ -3573,7 +3582,14 @@ async def admin_account_reset(
     if not await verify_danger_pin(payload.danger_pin):
         raise HTTPException(status_code=401, detail="Invalid Danger PIN")
     if not payload.backup_downloaded:
-        raise HTTPException(status_code=400, detail=_BACKUP_REQUIRED_MSG)
+        if not payload.backup_skipped:
+            raise HTTPException(status_code=400, detail=_BACKUP_REQUIRED_MSG)
+        try:
+            await _audit_log(admin, "reset.without_backup", "system",
+                             getattr(payload, "user_id", None) or getattr(payload, "vendor_id", None) or "whole-app",
+                             {"type": type(payload).__name__})
+        except Exception:
+            pass
     mode = (payload.mode or "clear").lower()
     if mode not in ("clear", "delete"):
         raise HTTPException(status_code=400, detail="mode must be 'clear' or 'delete'")
@@ -3688,7 +3704,14 @@ async def admin_wipe_all(
     if (payload.confirm_phrase or "").strip().upper() != "RESET":
         raise HTTPException(status_code=400, detail='You must type "RESET" to confirm a full factory wipe')
     if not payload.backup_downloaded:
-        raise HTTPException(status_code=400, detail=_BACKUP_REQUIRED_MSG)
+        if not payload.backup_skipped:
+            raise HTTPException(status_code=400, detail=_BACKUP_REQUIRED_MSG)
+        try:
+            await _audit_log(admin, "reset.without_backup", "system",
+                             getattr(payload, "user_id", None) or getattr(payload, "vendor_id", None) or "whole-app",
+                             {"type": type(payload).__name__})
+        except Exception:
+            pass
 
     seed_admin_email = ADMIN_EMAIL.lower()
     seed = await db.users.find_one({"email": seed_admin_email})

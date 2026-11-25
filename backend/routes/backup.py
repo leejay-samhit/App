@@ -752,6 +752,9 @@ async def _backup_json_bytes(
     for n, e in entries.items():
         if e["category"] == "required" and n not in names:
             e["category"], e["reason"], e["status"] = "excluded", "not selected", "not_exported"
+    if envelope.get("scope") == "app" and PHOTO_COLLECTION in entries and PHOTO_COLLECTION not in names:
+        entries[PHOTO_COLLECTION].update(category="separate_file", status="separate_file",
+                                         reason="product photos — saved as separate Photo backup parts")
     warnings: List[str] = []
     counts: Dict[str, int] = {}
     redacted: set = set()
@@ -903,7 +906,16 @@ async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: 
 
     async def _store(data: bytes) -> None:
         nonlocal seq, total_bytes
-        await db.backup_file_chunks.insert_one({"job_id": job_id, "seq": seq, "data": data})
+        from core.backup_engine import _TRANSIENT
+        for attempt in range(5):
+            try:
+                await db.backup_file_chunks.update_one(
+                    {"job_id": job_id, "seq": seq}, {"$set": {"data": data}}, upsert=True)
+                break
+            except _TRANSIENT:
+                if attempt == 4:
+                    raise
+                await asyncio.sleep(2 ** attempt)
         digest.update(data)
         total_bytes += len(data)
         seq += 1
@@ -1013,6 +1025,51 @@ async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: 
         )
 
 
+PHOTO_COLLECTION = "product_image_files"
+#: Raw image bytes per photo part (the locked file is ~1.35× this: base64 + JSON).
+_PHOTO_PART_BYTES = 400 * 1024 * 1024
+
+
+async def _release_chunks(job_ids: List[str]) -> None:
+    try:
+        await db.backup_file_chunks.delete_many({"job_id": {"$in": job_ids}})
+    except Exception as e:
+        log.warning("releasing old backup chunks failed: %s", e)
+
+
+async def _photo_plan() -> Dict[str, Any]:
+    """Split product photos into parts of ~400 MB by `_id` range."""
+    coll = db[PHOTO_COLLECTION]
+    try:
+        st = await db.command("collstats", PHOTO_COLLECTION)
+        total, avg, size = int(st.get("count") or 0), int(st.get("avgObjSize") or 150_000), int(st.get("size") or 0)
+    except Exception:
+        total, avg, size = await coll.estimated_document_count(), 150_000, 0
+    per = max(50, _PHOTO_PART_BYTES // max(avg, 1))
+    parts: List[Dict[str, Any]] = []
+    k = 0
+    while True:
+        row = await coll.find({}, {"_id": 1}).sort("_id", 1).skip(k * per).limit(1).to_list(1)
+        if not row:
+            break
+        parts.append({"part": k + 1, "from_id": row[0]["_id"], "to_id": None})
+        if k:
+            parts[k - 1]["to_id"] = row[0]["_id"]
+        k += 1
+    for p in parts:
+        p["approx_count"] = per if p["to_id"] is not None else max(0, total - per * (len(parts) - 1))
+        p["approx_mb"] = max(1, round(p["approx_count"] * avg * 1.37 / 1048576))
+    return {"total": total, "per_part": per, "approx_mb_per_part": round(per * avg * 1.37 / 1048576),
+            "size_mb": round(size / 1048576), "parts": parts}
+
+
+@router.get("/admin/backup/photos/plan")
+async def photo_backup_plan(_: Dict[str, Any] = Depends(require_admin_role("super_admin"))):
+    plan = await _photo_plan()
+    return {**plan, "parts": [{"part": p["part"], "approx_count": p["approx_count"], "approx_mb": p["approx_mb"]}
+                              for p in plan["parts"]]}
+
+
 @router.post("/admin/backup/file/prepare")
 async def prepare_backup_file(
     payload: Dict[str, Any] = Body(default={}),
@@ -1041,8 +1098,29 @@ async def prepare_backup_file(
             "exported_at": now_utc().isoformat(),
         }
         filename = f"slangcart-account-backup-{(u.get('email') or user_id).replace('@', '-at-')}-{now_utc().strftime('%Y%m%d-%H%M')}.slcbak"
+    elif scope == "photos":
+        plan = await _photo_plan()
+        part = int(payload.get("part") or 0)
+        if not 1 <= part <= len(plan["parts"]):
+            raise HTTPException(status_code=400, detail=f"part must be 1–{len(plan['parts'])}")
+        rng = plan["parts"][part - 1]
+        idq: Dict[str, Any] = {"$gte": rng["from_id"]}
+        if rng.get("to_id") is not None:
+            idq["$lt"] = rng["to_id"]
+        names = [PHOTO_COLLECTION]
+        query_for = lambda _n: {"_id": idq}
+        envelope = {
+            "format": APP_EXPORT_FORMAT, "version": 1, "scope": "photos",
+            "part": part, "parts_total": len(plan["parts"]),
+            "exported_at": now_utc().isoformat(),
+        }
+        filename = f"slangcart-photos-part{part}of{len(plan['parts'])}-{now_utc().strftime('%Y%m%d-%H%M')}.slcbak"
     else:
-        names = await _exportable_collections(bool(payload.get("include_reference")))
+        # Product photos (raw image bytes, ~8 GB live) go to separate Photo
+        # backup parts — inlining them is what made the live file 8.3 GB and
+        # pushed the database into timeouts.
+        names = [n for n in await _exportable_collections(bool(payload.get("include_reference")))
+                 if n != PHOTO_COLLECTION]
         query_for = lambda _n: {}
         envelope = {
             "format": APP_EXPORT_FORMAT, "version": 1, "scope": "app",
@@ -1055,16 +1133,18 @@ async def prepare_backup_file(
     # and ALWAYS free the bytes (Jun 2027: these used to be kept behind an
     # `expired` flag, which is how production ended up with gigabytes of old
     # backup chunks).
+    # Photo parts are big: only one prepared photo part is kept at a time.
     cutoff = (now_utc() - timedelta(hours=_PREPARED_TTL_HOURS)).isoformat()
-    old = await db.backup_file_jobs.find(
-        {"$or": [{"created_at": {"$lt": cutoff}},
-                 {"status": {"$in": ["failed", "cancelled"]}}]},
-        {"_id": 0, "id": 1},
-    ).to_list(500)
+    ors: List[Dict[str, Any]] = [{"created_at": {"$lt": cutoff}}, {"status": {"$in": ["failed", "cancelled"]}}]
+    if scope == "photos":
+        ors.append({"scope": "photos", "status": {"$ne": "packing"}})
+    old = await db.backup_file_jobs.find({"$or": ors}, {"_id": 0, "id": 1}).to_list(500)
     if old:
         old_ids = [o["id"] for o in old]
         await db.backup_file_jobs.delete_many({"id": {"$in": old_ids}})
-        await db.backup_file_chunks.delete_many({"job_id": {"$in": old_ids}})
+        # Freeing gigabytes inline made the first tap time out with a 500 —
+        # the bytes are now released in the background.
+        asyncio.create_task(_release_chunks(old_ids))
 
     # One pack at a time. Two concurrent full packs on a large database is
     # exactly the 100% CPU / 100% memory picture from the Reset Centre.
@@ -1152,7 +1232,11 @@ async def _backup_audit(event: str, actor: Dict[str, Any], job_id: Optional[str]
     the previous row, so deleting or editing one breaks the chain."""
     import hashlib as _hl
     from pymongo.errors import DuplicateKeyError
-    await db.backup_audit.create_index("seq", unique=True)
+    try:
+        await db.backup_audit.create_index(
+            "seq", unique=True, name="seq_chain", partialFilterExpression={"seq": {"$exists": True}})
+    except Exception as e:                       # never let the audit index sink a backup
+        log.warning("backup audit index: %s", e)
     for _ in range(20):        # unique seq serialises concurrent writers
         last = await db.backup_audit.find_one({}, {"_id": 0, "seq": 1, "hash": 1}, sort=[("seq", -1)])
         row = {"seq": int((last or {}).get("seq", 0)) + 1, "event": event, "actor_id": actor.get("id"),
@@ -1164,6 +1248,9 @@ async def _backup_audit(event: str, actor: Dict[str, Any], job_id: Optional[str]
             return
         except DuplicateKeyError:
             await asyncio.sleep(0.05)
+        except Exception as e:
+            log.error("backup audit row not written (%s): %s", event, e)
+            return
     log.error("backup audit row not written: %s", event)
 
 
@@ -1672,9 +1759,9 @@ async def restore_file_apply(
         raise HTTPException(status_code=401, detail="Invalid Danger PIN")
     if await db.backup_restore_jobs.find_one({"status": "applying"}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="Another restore is running")
-    account = (job.get("preview") or {}).get("scope") == "account"
+    account = (job.get("preview") or {}).get("scope") in ("account", "photos")
     if account:
-        mode = "merge"              # never wipe whole tables from one account's file
+        mode = "merge"              # never wipe whole tables from one account's / one photo part's file
     password = str(payload.get("password") or "")
     locked = await _assemble(upload_id)
     try:

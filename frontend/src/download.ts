@@ -20,7 +20,9 @@ const BASE_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
  * tapping again starts a fresh pack if the old one expired.
  */
 export async function downloadPackedBackup(opts: {
-  scope: "app" | "account";
+  scope: "app" | "account" | "photos";
+  /** Photo backup part number (scope "photos"). */
+  part?: number;
   userId?: string;
   filename: string;
   /** Locks the file (AES-256); never stored on the server. */
@@ -29,10 +31,11 @@ export async function downloadPackedBackup(opts: {
   /** Called once with the job id so the screen can offer a Cancel button. */
   onJobStarted?: (jobId: string) => void;
 }): Promise<{ ok: boolean; path?: string; bytes?: number; verified?: boolean; warnings?: string[]; result?: string }> {
-  const { scope, userId, filename, password, onProgress, onJobStarted } = opts;
+  const { scope, userId, part, filename, password, onProgress, onJobStarted } = opts;
   const { data: job } = await api.post<any>("/admin/backup/file/prepare", {
     scope,
     user_id: scope === "account" ? userId : undefined,
+    part: scope === "photos" ? part : undefined,
     password,
   });
   onJobStarted?.(job.job_id);

@@ -27,6 +27,7 @@ import { downloadPackedBackup, cancelPackedBackup } from "./download";
 import { notify } from "./notify";
 import { BackupRestoreCard } from "./backup-restore-card";
 import { BackupPasswordModal } from "./backup-password-modal";
+import { PhotoBackupCard } from "./photo-backup-card";
 
 type Manifest = {
   collections: { name: string; count: number; bytes?: number }[];
@@ -83,8 +84,9 @@ export function AppBackupPanel() {
         const ok = (res.result || "SUCCESS") === "SUCCESS";
         setResult(
           `${ok ? "✅ SUCCESS — verified full backup" : "⚠️ INCOMPLETE — NOT a complete backup"}: ` +
-          `${manifest.total_documents.toLocaleString("en-IN")} records across ` +
-          `${manifest.collections.length} collections${size}. Checksum verified on the server. Locked with your password.${warn}`,
+          `${(manifest.total_documents - (manifest.collections.find((c) => c.name === "product_image_files")?.count || 0)).toLocaleString("en-IN")} records across ` +
+          `${manifest.collections.filter((c) => c.name !== "product_image_files").length} collections${size}. Checksum verified on the server. Locked with your password. ` +
+          `Product photos are saved separately (Photos backup below).${warn}`,
         );
       }
     } catch (e) {
@@ -176,6 +178,7 @@ export function AppBackupPanel() {
         </View>
 
         {/* Restore — shared with Admin → Reset centre */}
+        <PhotoBackupCard />
         <BackupRestoreCard onDone={loadManifest} />
         <BackupPasswordModal visible={askPw} onCancel={() => setAskPw(false)} onSubmit={(p) => { setAskPw(false); onDownload(p); }} />
 

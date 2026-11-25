@@ -1,0 +1,42 @@
+{
+  "summary": "Frontend test (web, 390x844) of the Reset centre and Data backups -> File backup, covering separate photo backup files and continuing a reset after a failed backup. Everything requested PASSED. (1) The Photo backup card (photo-backup-card) shows on the Reset centre Whole-app tab and on Data backups -> File backup, and is correctly hidden on the One-account tab. Tapping Part 1 opens the backup-password-modal, packs the file and downloads slangcart-photos-part1of1-*.slcbak (482 KB, 10 photos, job SUCCESS). The part button then shows a check icon. (2) The whole-app 'Download backup file' works: password modal -> job ready/SUCCESS, 32,615 docs, 98 collections, 28.1 MB, checksum verified. Uploading that file to the Restore card for a preview only (no restore run) shows that product_image_files is NOT in the file. (3) Failure path on the One-account tab with a TEST user. A forced 500 on POST /file/prepare, and separately a forced failed job status ('read operation timed out' while packing withdrawals), both show a 'Backup failed' alert ending '...or continue the reset without a backup.' The red reset-skip-backup button then appears. Cancelling the confirm keeps STEP 3 hidden. Accepting it shows STEP 3 with reset-no-backup-warning and the PIN field. A wrong PIN gives 'Invalid Danger PIN'. The right PIN + Delete user sends backup_skipped:true and the backend deletes the account and logs reset.without_backup. Found 4 minor issues, listed below. No whole-app wipe was run.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/system/account-reset (and reset-shop-products / wipe-all) with backup_skipped", "issue": "The audit entry 'reset.without_backup' is saved with target_id='global' and details {type: AccountResetRequest} only. It does not record which user or vendor was reset without a backup, so the audit trail can't tie it to an account. Pass user_id / vendor_id in the details."},
+      {"endpoint": "backup pack job (routes/backup.py chunk index)", "issue": "Every pack logs: 'backup chunk index: Index already exists with a different name: ix_filechunk_lookup (IndexOptionsConflict)'. This is harmless but repeats on every job. Reuse the existing index name or check before creating."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Reset centre -> One account -> Delete user", "issue": "After a successful 'Delete user', runReset() calls loadManifest() for the account that was just deleted. The admin gets an extra alert \"Couldn't read the data / User not found\". The deleted user also stays selected (reset-picked), with the old manifest and an active 'Download backup' button for an account that no longer exists. When mode is 'delete', clear picked, refresh the people list and skip loadManifest.", "testID": "reset-delete-user", "priority": "MEDIUM"},
+      {"component": "PhotoBackupCard text", "issue": "It says '10 photos are saved separately in 1 locked file of about 548 MB', but the file is 0.47 MB. approx_mb_per_part is the size of a FULL part, so it is wrong when there is one part or for the last part. Work out the MB per part from approx_count * avg size, or say 'up to ~548 MB'.", "testID": "photo-backup-card", "priority": "LOW"},
+      {"component": "AppBackupPanel success message", "issue": "The success text says '32,625 records across 99 collections' but the job packed 32,615 docs in 98 collections. The text uses the pre-pack manifest, which still counts product_image_files (10). It implies the photos are inside the main file. Use status.docs_written / collections_total, or show photos as 'saved separately'. The manifest chips have the same problem: they list product_image_files with no 'separate file' tag. Ref: src/app-backup-panel.tsx:86-88.", "testID": "appbackup-result", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Reset centre STEP 2 / result", "issues": ["Singular/plural grammar: '1 records will be saved…' (reset-center.tsx:282) and '✅ Done — 1 records cleared.' (line 163).", "PhotoBackupCard shows only a check icon when a part finishes. There is no text confirmation such as 'Part 1 saved (0.5 MB)', unlike the main backup's result box."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/iter137_setup.py"],
+  "action_items": [
+    "reset-center.tsx runReset: after accountMode==='delete' succeeds, call setPicked(null), setManifest(null) and search(), and do NOT call loadManifest() (it currently pops 'User not found').",
+    "PhotoBackupCard: show the real per-part size (approx_count * avg) instead of the full-part approx_mb_per_part.",
+    "AppBackupPanel and reset-center success text: use the packed counts (docs_written / collections_total) or exclude product_image_files; tag the product_image_files chip as 'separate photo file'.",
+    "Add user_id / vendor_id to the 'reset.without_backup' audit details.",
+    "Optional: fix the record/records plural; silence the ix_filechunk_lookup IndexOptionsConflict warning."
+  ],
+  "critical_code_review_comments": [
+    "reset-center.tsx onDownload: if downloadPackedBackup returns {ok:false} (web save fallback returns ok:false without throwing), backupFailed is NOT set, so the 'Continue without backup' option never appears for that case. Consider setBackupFailed(true) when res.ok is false.",
+    "Skip is correctly gated: backup_skipped is only sent when skipped && !downloaded, and resetGate() clears skipped when the target or tab changes. The backend rechecks the PIN before it honours the skip.",
+    "The forced-500 and forced-failed-job messages are shown in full (error + 'while packing <collection>'), which matches the user's original error text."
+  ],
+  "updated_files": ["/app/backend/tests/iter137_setup.py (new test helper only; no app code changed)"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100% of requested flows pass; 4 minor issues"},
+  "seed_data_creation": "Created TEST user test_iter137_dcc4d187@example.com (id dcc4d187-...). It was deleted through the UI flow under test, and nothing in deleted_user_archives references it. settings.danger_pin_hash was swapped temporarily and has been RESTORED to the original (verified). Server-side pack jobs from this run (1 photo part, 1 full-app pack, ~29 MB) remain in the backup jobs store; they can be removed with 'Clear prepared backup files'.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: support@slangcart.com / $ADMIN_PASSWORD (env). Web notify = window.alert/confirm, so use a dialog handler; dismiss() = Cancel. To force a backup failure: page.route('**/api/admin/backup/file/prepare') -> 500, or route GET '**/api/admin/backup/file/jobs/*' -> {status:'failed', error:..., failed_on:...}. Helper /app/backend/tests/iter137_setup.py setup|cleanup creates a TEST user, swaps the Danger PIN to 246813 and restores it (state in /tmp/iter137_state.json). The users collection has unique referral_code and phone indexes, so give inserted users unique values for both. Preview has 10 product photos = 1 photo part. A full app pack takes about 25 s.",
+  "rca_of_issue": "'User not found' alert after Delete user: reset-center.tsx:165 calls loadManifest() unconditionally after runReset. For mode 'delete' the picked user no longer exists, so GET /admin/backup/account/{id}/manifest returns 404 and the notify fires. Fix: in delete mode clear the selection instead of reloading the manifest."
+}
