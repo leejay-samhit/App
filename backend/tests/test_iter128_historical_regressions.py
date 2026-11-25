@@ -31,7 +31,7 @@ def unique_mobile():
 @pytest.fixture(scope="module", autouse=True)
 def setup():
     r = requests.post(f"{API}/auth/login",
-                      json={"email": ENV["ADMIN_EMAIL"], "password": ENV["ADMIN_PASSWORD"]}, timeout=30)
+                      json={"email": os.environ.get("ADMIN_EMAIL", ENV.get("ADMIN_EMAIL") or "support@slangcart.com"), "password": os.environ["ADMIN_PASSWORD"]}, timeout=30)
     assert r.status_code == 200, r.text
     S["admin"] = r.json()["token"]
     yield

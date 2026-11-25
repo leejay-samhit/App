@@ -15,7 +15,7 @@ from dotenv import dotenv_values
 
 ENV = dotenv_values(os.path.join(os.path.dirname(__file__), "..", ".env"))
 BASE = "http://localhost:8001/api"
-ADMIN = {"email": ENV["ADMIN_EMAIL"], "password": ENV["ADMIN_PASSWORD"]}
+ADMIN = {"email": os.environ.get("ADMIN_EMAIL", ENV.get("ADMIN_EMAIL") or "support@slangcart.com"), "password": os.environ["ADMIN_PASSWORD"]}
 MDB = pymongo.MongoClient(ENV["MONGO_URL"])[ENV["DB_NAME"]]
 
 

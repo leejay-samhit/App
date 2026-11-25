@@ -90,7 +90,7 @@ def patch_policy(**kw):
 @pytest.fixture(scope="module", autouse=True)
 def setup():
     assert INCOMING_KEY, "SMS_GATEWAY_INCOMING_KEY missing from env"
-    r = requests.post(f"{API}/auth/login", json={"email": ENV["ADMIN_EMAIL"], "password": ENV["ADMIN_PASSWORD"]}, timeout=30)
+    r = requests.post(f"{API}/auth/login", json={"email": os.environ.get("ADMIN_EMAIL", ENV.get("ADMIN_EMAIL") or "support@slangcart.com"), "password": os.environ["ADMIN_PASSWORD"]}, timeout=30)
     assert r.status_code == 200, r.text
     S["admin"] = {"Authorization": f"Bearer {r.json()['token']}"}
     S["pol"] = requests.get(f"{API}/admin/binding/config", headers=S["admin"], timeout=30).json()

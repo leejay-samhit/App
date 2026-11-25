@@ -30,8 +30,15 @@ def _fernet() -> Optional[Fernet]:
     try:
         return Fernet(key.encode("ascii"))
     except Exception:
-        logger.error("PASSWORD_RECOVERY_FERNET_KEY is invalid — password reveal disabled")
+        pass
+    # Jun-2027 rotation: the owner may enter a long passphrase instead of a
+    # 44-char Fernet key. Derive a valid key from it (SHA-256 → urlsafe b64).
+    if len(key) < 32:
+        logger.error("PASSWORD_RECOVERY_FERNET_KEY is too short — password reveal disabled")
         return None
+    import base64
+    import hashlib
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.encode("utf-8")).digest()))
 
 
 def encrypt_password(plain: str) -> Optional[str]:

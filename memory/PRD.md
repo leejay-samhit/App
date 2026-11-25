@@ -3257,3 +3257,5 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - Tokens → SecureStore on native (everyone signed out once); allowBackup=false; screenshot blocking (focus-scoped) on wallet/KYC/bank/payment screens; payment WebViews https-only.
 - Mock payment settlement now requires ALLOW_MOCK_PAYMENTS=true (default OFF); exact Razorpay amount/order match; regex inputs escaped; backend deps upgraded.
 - Tests: iter132 security 29/29, iter133 13/13, regressions green. Open owner actions: rotate secrets + purge .env/keystore from git, prod mock flag, admin password reveal decision. Report: memory/SECURITY_AUDIT_2027-06.md
+
+- Jun 2027: rotated JWT_SECRET, ADMIN_PASSWORD, PASSWORD_RECOVERY_FERNET_KEY (now platform secrets, not in .env). Fernet loader accepts a passphrase (SHA-256 derived). Old recoverable password copies can no longer be revealed (encrypted with old key) — use Reset & reveal. Tests read ADMIN_PASSWORD/JWT_SECRET from os.environ.

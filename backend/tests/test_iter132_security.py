@@ -70,7 +70,7 @@ def test_forged_signature_and_alg_none_rejected():
 def test_expired_token_rejected():
     tok = pyjwt.encode({"sub": S["a"]["id"], "type": "access", "sid": S["a"]["sid"],
                         "exp": datetime.now(timezone.utc) - timedelta(minutes=1)},
-                       ENV["JWT_SECRET"], algorithm="HS256")
+                       os.environ["JWT_SECRET"], algorithm="HS256")
     r = requests.get(f"{API}/auth/me", headers={"Authorization": f"Bearer {tok}"}, timeout=20)
     assert r.status_code == 401
 
@@ -85,7 +85,7 @@ def test_revoked_session_rejected():
 
 def test_refresh_token_cannot_be_used_as_access_token():
     tok = pyjwt.encode({"sub": S["a"]["id"], "type": "refresh", "sid": S["a"]["sid"],
-                        "exp": datetime.now(timezone.utc) + timedelta(days=1)}, ENV["JWT_SECRET"], algorithm="HS256")
+                        "exp": datetime.now(timezone.utc) + timedelta(days=1)}, os.environ["JWT_SECRET"], algorithm="HS256")
     assert requests.get(f"{API}/auth/me", headers={"Authorization": f"Bearer {tok}"}, timeout=20).status_code == 401
 
 
