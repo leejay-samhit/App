@@ -30,6 +30,7 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Any, AsyncIterator, Dict, List, Optional
@@ -441,6 +442,7 @@ APP_EXPORT_FORMAT = "slangcart.app-backup"
 # Never exported: derived, self-referential or machine-local data. Putting
 # db_snapshots in a file backup would nest every previous snapshot inside it.
 NEVER_EXPORT = {
+    "backup_audit",
     "db_snapshots",
     "db_snapshot_chunks",
     # Jun 2027 — THE reason a full backup died at "6/87 tables · 2,929.8 MB".
@@ -751,66 +753,102 @@ async def _backup_json_bytes(
     envelope: Dict[str, Any],
     progress: Optional[Dict[str, Any]] = None,
 ) -> AsyncIterator[bytes]:
-    """Yield one complete backup JSON document, a few documents at a time.
+    """Yield one complete backup JSON document page by page.
 
-    Nov 2026 hardening:
-      * small cursor batches so Atlas can't kill a getMore on big collections;
-      * a collection whose cursor dies mid-stream no longer kills the whole
-        file — it contributes an empty array and is listed under `warnings`
-        at the end of the document;
-      * the client therefore ALWAYS receives a complete, valid JSON file.
-
-    Jun 2027: `progress` (when given) is updated in place with the collection
-    being written and the row counts so far — the packer reports real progress
-    instead of guessing from the emitted bytes.
+    Nov 2026 engine v2 (core/backup_engine.py): keyset pages with retry and
+    adaptive page size instead of one long cursor; every discovered
+    collection appears in the trailing `manifest` with expected/exported
+    counts, sha256, indexes, options and a status. A collection that cannot
+    be read is marked `failed` and the whole backup becomes INCOMPLETE — it
+    is never reported as a successful full backup.
     """
+    from core import backup_engine as eng
+    import hashlib as _hl
+
+    progress = progress if progress is not None else {}
+    discovered = await db.list_collection_names()
+    policy = eng.classify(discovered, bool(envelope.get("include_reference")))
+    for n in names:                                 # anything we export is required
+        policy.setdefault(n, {"category": "required", "reason": ""})["category"] = "required"
+    entries: Dict[str, Dict[str, Any]] = {
+        n: {**p, "status": "not_exported" if p["category"] != "required" else "pending"}
+        for n, p in policy.items()
+    }
+    for n, e in entries.items():
+        if e["category"] == "required" and n not in names:
+            e["category"], e["reason"], e["status"] = "excluded", "not selected", "not_exported"
     warnings: List[str] = []
     counts: Dict[str, int] = {}
+    redacted: set = set()
     head = {k: v for k, v in envelope.items()}
-    opening = json.dumps(head, ensure_ascii=False)[:-1]  # drop the closing brace
+    opening = json.dumps(head, ensure_ascii=False)[:-1]
     yield (opening + (", " if head else "") + '"collections": {').encode()
     for i, name in enumerate(names):
-        if progress is not None:
-            progress["collection"] = name
-            progress["collections_done"] = i
+        progress["collection"] = name
+        progress["collections_done"] = i
+        e = entries[name]
+        q = query_for(name)
+        e["expected_before"] = await eng.count_safe(db, name, q)
+        e.update(await eng.collection_meta(db, name))
         yield (("," if i else "") + json.dumps(name) + ":[").encode()
-        first = True
-        rows = 0
-        buf: List[str] = []
-        batch = _STREAM_BATCH_BIGDOCS if name in _BIGDOC_COLLECTIONS else _STREAM_BATCH
+        rows, first, stats = 0, True, {}
+        h = _hl.sha256()
         try:
-            cursor = db[name].find(query_for(name)).sort("_id", 1).batch_size(batch)
-            async for doc in cursor:
-                buf.append(("" if first else ",") + _doc_json(doc))
-                first = False
-                rows += 1
-                if len(buf) >= 50:
-                    yield "".join(buf).encode()
-                    buf = []
-                    if progress is not None:
-                        progress["docs_written"] = progress.get("docs_written", 0) + 50
-            if buf:
-                yield "".join(buf).encode()
-        except Exception as e:
-            # A mid-stream cursor failure (Atlas maxTimeMS, transient network)
-            # used to abort the ENTIRE download with a half-written file.
-            log.error("backup stream: %s failed after some rows: %s", name, e)
-            warnings.append(f"{name}: export stopped early — {e}")
+            async for page in eng.iter_pages(db, name, q, stats):
+                parts = []
+                for doc in page:
+                    js = _doc_json(eng.redact(doc, redacted, name + "."))
+                    h.update(js.encode())
+                    parts.append(("" if first else ",") + js)
+                    first = False
+                rows += len(page)
+                progress["docs_written"] = progress.get("docs_written", 0) + len(page)
+                yield "".join(parts).encode()
+            e["expected_after"] = await eng.count_safe(db, name, q)
+            b, a = e["expected_before"], e["expected_after"]
+            if b is None or a is None:
+                e["status"] = "unverified"
+            elif rows == b == a:
+                e["status"] = "ok"
+            elif min(a, b) <= rows <= max(a, b):
+                e["status"] = "live"          # rows changed while reading
+            else:
+                e["status"] = "count_mismatch"
+        except Exception as exc:
+            log.error("backup: %s failed after %d rows: %s", name, rows, exc)
+            e["status"], e["error"] = "failed", f"{type(exc).__name__}: {str(exc)[:300]}"
+            warnings.append(f"{name}: {e['error']}")
+            progress.setdefault("failed", []).append(name)
+        e["exported"], e["sha256"], e["retries"] = rows, h.hexdigest(), stats.get("retries", 0)
         counts[name] = rows
-        if progress is not None:
-            progress["collections_done"] = i + 1
-            progress["counts"] = counts
+        progress["collections_done"] = i + 1
+        progress["counts"] = counts
         yield b"]"
     yield b"}"
     if warnings:
         yield b', "warnings": ' + json.dumps(warnings, ensure_ascii=False).encode()
-    # Jun 2027 — row counts travel INSIDE the file so a restore (and the
-    # integrity check below) can prove nothing was lost in transit.
     yield b', "counts": ' + json.dumps(counts).encode()
+    result = eng.overall_status(entries)
+    manifest = {
+        "backup_id": envelope.get("backup_id"),
+        "engine_version": eng.ENGINE_VERSION,
+        "app_version": eng.app_version(),
+        "database": db.name,
+        "environment": os.environ.get("APP_ENV") or "unknown",
+        "created_at": envelope.get("exported_at"),
+        "finished_at": now_utc().isoformat(),
+        "collections_discovered": len(entries),
+        "collections_exported": len(names),
+        "collections": entries,
+        "redacted_fields": sorted(redacted),
+        "consistency": "per-collection before/after counts; not a point-in-time snapshot",
+        "result": result,
+    }
+    yield b', "manifest": ' + json.dumps(_json_safe(manifest), default=str, ensure_ascii=False).encode()
     yield b"}"
-    if progress is not None:
-        progress["warnings"] = warnings
-        progress["counts"] = counts
+    progress["warnings"] = warnings
+    progress["counts"] = counts
+    progress["manifest"] = manifest
 
 
 def _attachment(name: str) -> Dict[str, str]:
@@ -953,17 +991,37 @@ async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: 
                     raise RuntimeError("cancelled by admin")
         await _flush(final=True)
 
-        # ── Integrity check ────────────────────────────────────────────────
+        # ── Integrity check (VERIFYING) ─────────────────────────────────────
+        await db.backup_file_jobs.update_one({"id": job_id}, {"$set": {"status": "verifying", "phase": "VERIFYING"}})
         chunks = await db.backup_file_chunks.count_documents({"job_id": job_id})
         if chunks != seq:
             raise RuntimeError(f"packed {seq} chunks but only {chunks} are stored")
         if total_bytes <= 0:
             raise RuntimeError("the packed file is empty")
+        # Re-read every stored chunk: same bytes, same order, same SHA-256.
+        check, n_seq, n_bytes = hashlib.sha256(), 0, 0
+        async for ch in db.backup_file_chunks.find({"job_id": job_id}).sort("seq", 1):
+            if ch["seq"] != n_seq:
+                raise RuntimeError(f"chunk sequence broken at {n_seq}")
+            check.update(ch["data"]); n_seq += 1; n_bytes += len(ch["data"])
+        if check.hexdigest() != digest.hexdigest() or n_bytes != total_bytes:
+            raise RuntimeError("stored file does not match the packed bytes (checksum)")
+        manifest = progress.get("manifest") or {}
+        result = manifest.get("result") or "INCOMPLETE"
+        if envelope.get("scope") == "account" and result == "INCOMPLETE" and not progress.get("failed"):
+            result = "SUCCESS"    # account scope: counts move with live data
+        failed_cols = {n: e for n, e in (manifest.get("collections") or {}).items()
+                       if e.get("category") == "required" and e.get("status") not in ("ok", "live")}
 
         await db.backup_file_jobs.update_one(
             {"id": job_id},
             {"$set": {
-                "status": "ready",
+                "result": result,
+                "phase": result,
+                "manifest": _json_safe(manifest),
+                "collections_failed": sorted(failed_cols),
+                "failure_details": {n: e.get("error") or e.get("status") for n, e in failed_cols.items()},
+                "status": "ready" if result == "SUCCESS" else "incomplete",
                 "finished_at": now_utc().isoformat(),
                 "collections_done": len(names),
                 "bytes_written": total_bytes,
@@ -986,6 +1044,8 @@ async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: 
         await db.backup_file_jobs.update_one(
             {"id": job_id},
             {"$set": {
+                "phase": "FAILED",
+                "result": "FAILED",
                 "status": "cancelled" if "cancelled" in str(e) else "failed",
                 "error": str(e),
                 "failed_on": progress.get("collection"),
@@ -1024,6 +1084,7 @@ async def prepare_backup_file(
         envelope = {
             "format": APP_EXPORT_FORMAT, "version": 1, "scope": "app",
             "exported_at": now_utc().isoformat(),
+            "include_reference": bool(payload.get("include_reference")),
         }
         filename = f"slangcart-full-backup-{now_utc().strftime('%Y%m%d-%H%M')}.json"
 
@@ -1065,9 +1126,12 @@ async def prepare_backup_file(
         await _drop_job_chunks(busy["id"])
 
     job_id = str(uuid.uuid4())
+    envelope["backup_id"] = job_id
+    await _backup_audit("backup.started", admin, job_id, {"scope": scope, "collections": len(names)})
     await db.backup_file_jobs.insert_one({
         "id": job_id,
         "status": "packing",
+        "phase": "RUNNING",
         "scope": scope,
         "filename": filename,
         "collections_total": len(names),
@@ -1088,7 +1152,55 @@ async def backup_file_job_status(
     job = await db.backup_file_jobs.find_one({"id": job_id, "expired": {"$ne": True}}, {"_id": 0})
     if not job:
         raise HTTPException(status_code=404, detail="No such backup job")
+    if job.get("status") in ("packing", "verifying"):
+        moved = job.get("progress_at") or job.get("created_at") or ""
+        if moved < (now_utc() - timedelta(minutes=5)).isoformat():
+            # The server restarted mid-pack (the task died with the process).
+            await db.backup_file_jobs.update_one({"id": job_id}, {"$set": {
+                "status": "failed", "phase": "FAILED", "result": "FAILED",
+                "error": "packing stopped unexpectedly (server restart) — start a new backup"}})
+            await _drop_job_chunks(job_id)
+            job = await db.backup_file_jobs.find_one({"id": job_id}, {"_id": 0})
+    job.pop("manifest", None)          # large; served by /manifest
     return job
+
+
+@router.get("/admin/backup/file/jobs/{job_id}/manifest")
+async def backup_file_job_manifest(
+    job_id: str,
+    _: Dict[str, Any] = Depends(require_admin_role("super_admin")),
+):
+    job = await db.backup_file_jobs.find_one({"id": job_id}, {"_id": 0, "manifest": 1, "result": 1, "sha256": 1})
+    if not job:
+        raise HTTPException(status_code=404, detail="No such backup job")
+    return job
+
+
+@router.get("/admin/backup/history")
+async def backup_history(_: Dict[str, Any] = Depends(require_admin_role("super_admin"))):
+    jobs = await db.backup_file_jobs.find({}, {"_id": 0, "manifest": 0}).sort("created_at", -1).to_list(20)
+    audit = await db.backup_audit.find({}, {"_id": 0}).sort("at", -1).to_list(50)
+    return {"jobs": jobs, "audit": audit}
+
+
+async def _backup_audit(event: str, actor: Dict[str, Any], job_id: Optional[str], details: Dict[str, Any]) -> None:
+    """Hash-chained (tamper-evident) audit row: each row stores the SHA-256 of
+    the previous row, so deleting or editing one breaks the chain."""
+    import hashlib as _hl
+    from pymongo.errors import DuplicateKeyError
+    await db.backup_audit.create_index("seq", unique=True)
+    for _ in range(20):        # unique seq serialises concurrent writers
+        last = await db.backup_audit.find_one({}, {"_id": 0, "seq": 1, "hash": 1}, sort=[("seq", -1)])
+        row = {"seq": int((last or {}).get("seq", 0)) + 1, "event": event, "actor_id": actor.get("id"),
+               "job_id": job_id, "details": details, "at": now_utc().isoformat(),
+               "prev_hash": (last or {}).get("hash") or ""}
+        row["hash"] = _hl.sha256(json.dumps(row, sort_keys=True, default=str).encode()).hexdigest()
+        try:
+            await db.backup_audit.insert_one(dict(row))
+            return
+        except DuplicateKeyError:
+            await asyncio.sleep(0.05)
+    log.error("backup audit row not written: %s", event)
 
 
 @router.post("/admin/backup/file/jobs/{job_id}/cancel")
@@ -1136,15 +1248,16 @@ async def purge_backup_file_cache(
 @router.get("/admin/backup/file/jobs/{job_id}/download")
 async def download_prepared_backup(
     job_id: str,
-    _: Dict[str, Any] = Depends(require_admin_role("super_admin")),
+    admin: Dict[str, Any] = Depends(require_admin_role("super_admin")),
 ):
     """Stream the finished file from its Mongo chunks — fast, because the
     packing already happened."""
     job = await db.backup_file_jobs.find_one({"id": job_id, "expired": {"$ne": True}})
     if not job:
         raise HTTPException(status_code=404, detail="No such backup job")
-    if job.get("status") != "ready":
+    if job.get("status") not in ("ready", "incomplete"):
         raise HTTPException(status_code=409, detail=f"Still packing ({job.get('status')})")
+    await _backup_audit("backup.downloaded", admin, job_id, {"result": job.get("result")})
 
     async def _chunks() -> AsyncIterator[bytes]:
         async for ch in db.backup_file_chunks.find({"job_id": job_id, "expired": {"$ne": True}}).sort("seq", 1):

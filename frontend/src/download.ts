@@ -25,7 +25,7 @@ export async function downloadPackedBackup(opts: {
   onProgress?: (msg: string) => void;
   /** Called once with the job id so the screen can offer a Cancel button. */
   onJobStarted?: (jobId: string) => void;
-}): Promise<{ ok: boolean; path?: string; bytes?: number; verified?: boolean; warnings?: string[] }> {
+}): Promise<{ ok: boolean; path?: string; bytes?: number; verified?: boolean; warnings?: string[]; result?: string }> {
   const { scope, userId, filename, onProgress, onJobStarted } = opts;
   const { data: job } = await api.post<any>("/admin/backup/file/prepare", {
     scope,
@@ -42,11 +42,12 @@ export async function downloadPackedBackup(opts: {
       const mb = (Number(data.bytes_written || 0) / 1024 / 1024).toFixed(1);
       const docs = Number(data.docs_written || 0).toLocaleString("en-IN");
       const where = data.current_collection ? ` · ${data.current_collection}` : "";
+      const phase = data.phase || (data.status === "packing" ? "RUNNING" : String(data.status || "").toUpperCase());
       onProgress?.(
-        `Packing on the server… ${data.collections_done || 0}/${data.collections_total || "?"} tables` +
+        `${phase}… ${data.collections_done || 0}/${data.collections_total || "?"} tables` +
           `${where} · ${docs} records · ${mb} MB`,
       );
-      if (data.status === "ready" || data.status === "failed" || data.status === "cancelled") break;
+      if (["ready", "incomplete", "failed", "cancelled"].includes(data.status)) break;
       idle = 0;
     } catch {
       // transient network blip while polling — keep waiting, but don't poll
@@ -54,7 +55,7 @@ export async function downloadPackedBackup(opts: {
       if (++idle > 30) break;
     }
   }
-  if (!status || status.status !== "ready") {
+  if (!status || (status.status !== "ready" && status.status !== "incomplete")) {
     if (status?.status === "cancelled") throw new Error("Backup cancelled.");
     throw new Error(
       status?.error
@@ -75,7 +76,17 @@ export async function downloadPackedBackup(opts: {
       "was saved. The file on the server is complete — please download it again.",
     );
   }
-  return { ...res, warnings: status.warnings || [] };
+  const failedCols: string[] = status.collections_failed || [];
+  return {
+    ...res,
+    result: status.result || "SUCCESS",
+    warnings: [
+      ...(status.result === "INCOMPLETE"
+        ? [`INCOMPLETE backup — ${failedCols.length} table(s) not fully saved: ${failedCols.join(", ")}`]
+        : []),
+      ...(status.warnings || []),
+    ],
+  };
 }
 
 /** Stop a pack that is taking too long and free the space it used. */

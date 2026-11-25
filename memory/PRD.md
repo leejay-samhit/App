@@ -3265,3 +3265,6 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - Fixed: name-only matching, no version check, 500 on bad price, protected-field injection, base64 in DB, cancel not restocking, double refund on concurrent cancel.
 - Tests: tests/test_iter134_catalogue.py 32/32 with fixture tests/fixtures/slangcart-catalogue-2026-11-03.json (reconstructed — original upload not found).
 - Report: memory/CATALOGUE_REPORT_2026-11.md
+
+## Nov 2026 — Backup engine v2
+- core/backup_engine.py (keyset pages + retries, manifest, verify, isolated restore_into); routes/backup.py phases SUCCESS/INCOMPLETE/FAILED, history, manifest, hash-chained backup_audit. Tests iter135 12/12. Report memory/BACKUP_DR_REPORT_2026-11.md

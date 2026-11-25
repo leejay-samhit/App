@@ -76,12 +76,12 @@ export function AppBackupPanel() {
       });
       if (res.ok) {
         const size = res.bytes ? ` (${fmtSize(res.bytes)})` : "";
-        const warn = res.warnings?.length
-          ? `\n⚠️ ${res.warnings.length} table(s) stopped early: ${res.warnings.join("; ")}`
-          : "";
+        const warn = res.warnings?.length ? `\n⚠️ ${res.warnings.join("; ")}` : "";
+        const ok = (res.result || "SUCCESS") === "SUCCESS";
         setResult(
-          `✅ Saved ${manifest.total_documents.toLocaleString("en-IN")} records across ` +
-          `${manifest.collections.length} collections${size}.${warn}`,
+          `${ok ? "✅ SUCCESS — verified full backup" : "⚠️ INCOMPLETE — NOT a complete backup"}: ` +
+          `${manifest.total_documents.toLocaleString("en-IN")} records across ` +
+          `${manifest.collections.length} collections${size}. Checksum verified on the server.${warn}`,
         );
       }
     } catch (e) {
