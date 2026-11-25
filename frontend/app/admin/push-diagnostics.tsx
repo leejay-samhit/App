@@ -23,6 +23,9 @@ type Diag = {
   };
   devices: { total: number; registered?: number; by_status: Record<string, number>; rows: any[] };
   device_blockers?: any[];
+  // Evidence reported by the handsets themselves (POST /api/push/receipt).
+  device_evidence?: { received: number; displayed: number; opened: number; note?: string; last?: any[] };
+  dead_letter?: { total: number; recent?: any[] };
   relay_probe: { reachable?: boolean; http_status?: number; body?: string; error?: string };
   recent_sends: any[];
   verdict: string;
@@ -153,6 +156,16 @@ export default function PushDiagnosticsScreen() {
             <Row label="Android channel (orders)" value={diag?.channels?.orders || "—"} />
             <Row label="Android channel (chat)" value={diag?.channels?.chat || "—"} />
             <Text style={styles.note}>{diag?.channels?.note}</Text>
+          </Block>
+
+          {/* Jun-2027 (BUG-002) — the only PROOF of real delivery. The relay
+              accepting a job says nothing about Firebase or the handset. */}
+          <Block title="Reached a real phone">
+            <Row label="Arrived on a device" value={String(diag?.device_evidence?.received ?? 0)} />
+            <Row label="Shown in the tray" value={String(diag?.device_evidence?.displayed ?? 0)} />
+            <Row label="Opened by someone" value={String(diag?.device_evidence?.opened ?? 0)} />
+            <Row label="Parked after failing" value={String(diag?.dead_letter?.total ?? 0)} />
+            <Text style={styles.note}>{diag?.device_evidence?.note}</Text>
           </Block>
 
           {(diag?.device_blockers || []).length > 0 ? (

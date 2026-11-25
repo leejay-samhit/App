@@ -418,7 +418,7 @@ function NewUserModal({ visible, onClose, onCreated }: { visible: boolean; onClo
       });
       Alert.alert(
         "User created",
-        "Account created as a Non-subscriber. They can sign in and shop now, and activate the ₹118 subscription from inside the app.",
+        "Account created. They can sign in and shop straight away — joining Slangcart is free.",
       );
       reset();
       onCreated();
@@ -432,7 +432,7 @@ function NewUserModal({ visible, onClose, onCreated }: { visible: boolean; onClo
       <KeyboardAvoidingView style={nuStyles.overlay} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <View style={nuStyles.sheet}>
           <Text style={nuStyles.title}>Add new user</Text>
-          <Text style={nuStyles.sub}>Create a user account on behalf of a customer. They start as a Non-subscriber and can activate the ₹118 subscription in the app.</Text>
+          <Text style={nuStyles.sub}>Create a user account on behalf of a customer. They can sign in and shop straight away — there is no joining fee.</Text>
           <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 460 }}>
             <Text style={nuStyles.fieldLabel}>Full name</Text>
             <TextInput value={name} onChangeText={setName} placeholder="e.g. Aman Verma" placeholderTextColor={colors.textMuted} style={nuStyles.input} testID="new-user-name" />
@@ -447,10 +447,8 @@ function NewUserModal({ visible, onClose, onCreated }: { visible: boolean; onClo
             <View style={nuStyles.infoRow}>
               <Feather name="info" size={14} color={colors.primary} />
               <Text style={nuStyles.infoText}>
-                The account is created as a <Text style={{ fontWeight: "900" }}>Non-subscriber</Text>.
-                They can sign in and shop right away, and activate the ₹{REG_FEE_HINT} subscription
-                themselves from Shop, Dashboard or Profile — so every rupee of revenue and GST comes
-                from a real Razorpay collection.
+                Joining Slangcart is free. The account can sign in and shop straight away — there is
+                no membership to activate and no joining fee to collect.
               </Text>
             </View>
           </ScrollView>

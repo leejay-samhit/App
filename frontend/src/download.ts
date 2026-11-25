@@ -25,7 +25,7 @@ export async function downloadPackedBackup(opts: {
   onProgress?: (msg: string) => void;
   /** Called once with the job id so the screen can offer a Cancel button. */
   onJobStarted?: (jobId: string) => void;
-}): Promise<{ ok: boolean; path?: string; bytes?: number; warnings?: string[] }> {
+}): Promise<{ ok: boolean; path?: string; bytes?: number; verified?: boolean; warnings?: string[] }> {
   const { scope, userId, filename, onProgress, onJobStarted } = opts;
   const { data: job } = await api.post<any>("/admin/backup/file/prepare", {
     scope,
@@ -62,11 +62,19 @@ export async function downloadPackedBackup(opts: {
         : "The server could not finish the pack. Please try again.",
     );
   }
-  onProgress?.("Downloading the packed file…");
+  const packed = Number(status.bytes_written || 0);
+  onProgress?.(`Downloading the packed file… ${(packed / 1048576).toFixed(1)} MB`);
   const res = await downloadServerFile({
     path: `/admin/backup/file/jobs/${job.job_id}/download`,
     filename,
+    onProgress,
   });
+  if (res.ok && packed && Number(res.bytes || 0) < packed) {
+    throw new Error(
+      `Only ${(Number(res.bytes) / 1048576).toFixed(1)} MB of ${(packed / 1048576).toFixed(1)} MB ` +
+      "was saved. The file on the server is complete — please download it again.",
+    );
+  }
   return { ...res, warnings: status.warnings || [] };
 }
 
@@ -91,8 +99,9 @@ export async function downloadServerFile(opts: {
   path: string;
   filename: string;
   mimeType?: string;
-}): Promise<{ ok: boolean; path?: string; bytes?: number }> {
-  const { path, filename, mimeType = "application/json" } = opts;
+  onProgress?: (msg: string) => void;
+}): Promise<{ ok: boolean; path?: string; bytes?: number; verified?: boolean }> {
+  const { path, filename, mimeType = "application/json", onProgress } = opts;
   const token = await getAuthToken();
   const url = `${BASE_URL}/api${path}`;
   const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
@@ -120,23 +129,60 @@ export async function downloadServerFile(opts: {
     }
   }
 
-  try {
-    const dir = (FileSystem as any).cacheDirectory || (FileSystem as any).documentDirectory;
-    if (!dir) throw new Error("No writable directory available");
-    const dest = `${dir}${filename}`;
-    const res = await FileSystem.downloadAsync(url, dest, { headers });
-    if (res.status !== 200) throw new Error(`Server returned ${res.status}`);
-    const info: any = await FileSystem.getInfoAsync(dest, { size: true } as any);
-    if (await Sharing.isAvailableAsync()) {
-      await Sharing.shareAsync(dest, { mimeType, dialogTitle: filename });
-    } else {
-      Alert.alert("Saved", `File saved to: ${dest}`);
-    }
-    return { ok: true, path: dest, bytes: info?.size };
-  } catch (e: any) {
-    Alert.alert("Save failed", e?.message || "Could not save the file.");
+  // Jun-2027 (BUG-001) — a backup download that stopped midway used to be
+  // reported as "Saved". Android drops long downloads when the radio
+  // changes or the app is backgrounded, so each attempt is now retried, the
+  // saved file is measured against the size the server promised, and a short
+  // file is DELETED and reported as a failure instead of being kept.
+  const dir = (FileSystem as any).cacheDirectory || (FileSystem as any).documentDirectory;
+  if (!dir) {
+    Alert.alert("Save failed", "No writable storage is available on this device.");
     return { ok: false };
   }
+  const dest = `${dir}${filename}`;
+  let lastError = "";
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      if (attempt) {
+        onProgress?.(`Connection dropped — retrying (${attempt + 1} of 3)…`);
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+      }
+      try { await FileSystem.deleteAsync(dest, { idempotent: true }); } catch { /* fresh start */ }
+      const res = await FileSystem.downloadAsync(url, dest, { headers });
+      if (res.status !== 200) throw new Error(`Server returned ${res.status}`);
+
+      const info: any = await FileSystem.getInfoAsync(dest, { size: true } as any);
+      const saved = Number(info?.size || 0);
+      if (!saved) throw new Error("The saved file is empty.");
+      const promised = Number(
+        (res.headers as any)?.["Content-Length"] ?? (res.headers as any)?.["content-length"] ?? 0,
+      );
+      if (promised && saved < promised) {
+        // Short file = the stream was cut. Never keep it, never call it saved.
+        try { await FileSystem.deleteAsync(dest, { idempotent: true }); } catch { /* ignore */ }
+        throw new Error(
+          `Download stopped early — ${(saved / 1048576).toFixed(1)} MB of ` +
+          `${(promised / 1048576).toFixed(1)} MB arrived.`,
+        );
+      }
+
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(dest, { mimeType, dialogTitle: filename });
+      } else {
+        Alert.alert("Saved", `File saved to: ${dest}`);
+      }
+      return { ok: true, path: dest, bytes: saved, verified: !!promised };
+    } catch (e: any) {
+      lastError = e?.message || "Could not save the file.";
+    }
+  }
+  Alert.alert(
+    "Download failed",
+    `${lastError}\n\nThe file was not saved. Stay on Wi-Fi with the screen on and try again — ` +
+    "the packed backup is still on the server, so a retry is quick.",
+  );
+  return { ok: false };
 }
 
 /**

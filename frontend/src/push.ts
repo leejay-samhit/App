@@ -191,3 +191,32 @@ export function clearPushRegistrationCache() {
   lastRegisteredUserId = null;
   lastRegisteredToken = null;
 }
+
+/**
+ * Tell the backend what this handset ACTUALLY saw (Jun-2027, BUG-002).
+ *
+ * A 2xx from the push relay only proves the relay took the job. These
+ * receipts are the single piece of evidence that a notification reached a
+ * real phone, so Admin → Push diagnostics can tell "never left the relay"
+ * apart from "arrived and was ignored". Fire-and-forget: a failed receipt
+ * must never affect the notification itself.
+ */
+export async function reportPushReceipt(
+  stage: "device_received" | "displayed" | "opened",
+  data: any,
+  appState?: "foreground" | "background" | "killed",
+): Promise<void> {
+  if (Platform.OS === "web") return;
+  try {
+    await api.post("/push/receipt", {
+      stage,
+      idempotency_key: data?.idempotency_key || data?.$idempotency_key || null,
+      action_url: data?.action_url || null,
+      channel_id: data?.channel_id || null,
+      app_state: appState || null,
+      platform: Platform.OS,
+    });
+  } catch {
+    /* evidence is best-effort — never block or crash on it */
+  }
+}

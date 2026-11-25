@@ -3218,3 +3218,18 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - Tests: backend/tests/test_iter127_sms_gateway.py (21 passing) + UI end-to-end screenshots.
 - Shipped DISABLED with no SIM number. Physical gateway phone + live SIM still untested — see
   /app/memory/sms_gateway_report.md §11 and §14.
+
+
+## Project 1 — historical bug audit (Jun 2027)
+- Central tracker: /app/memory/bug_tracker.md (every reported issue, status, evidence, rollback).
+- BUG-001 backup download: root cause was the backup exporting `backup_file_chunks` (its own
+  cache); fixed + verified, plus Android download retry/size-verification so a short file is
+  never reported as saved.
+- BUG-002 push: device receipts (`POST /api/push/receipt` → push_receipts), idempotency
+  suppression, retry with backoff, dead-letter queue, diagnostics "Reached a real phone" block.
+  Device delivery still unproven — relay needs the FCM V1 service account for slangcart-8eb8f.
+- BUG-003 / BUG-004 reproduced with evidence and HANDED_OVER_TO_PROJECT_2 (no auth code written).
+- Historical A/B/C/E verified clean; D had one regression (admin "Create user" ₹118 copy) — fixed.
+- INFRA-001: snapshot retention only flagged, never freed space; explicit admin purge reclaimed
+  5,056.8 MB → 304.2 MB in dev. Production needs the same action once after release.
+- Tests: tests/test_iter126..129 (7 + 21 + 11 + 6). Money constant at 2,827 txns / ₹287,525.91.

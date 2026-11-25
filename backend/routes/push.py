@@ -17,10 +17,12 @@ CRITICAL (per the integration playbook):
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
 import uuid
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -439,13 +441,52 @@ async def send_push(
     if idempotency_key:
         payload["$idempotency_key"] = idempotency_key
 
+    # ── Idempotency (Jun-2027, BUG-002) ──────────────────────────────────
+    # A retried API call, a double-tapped button or a duplicated background
+    # task used to fire the SAME notification twice. One accepted send per
+    # idempotency key, per ten minutes, is enough.
+    if idempotency_key:
+        from core.db import db as _db
+        recent = await _db.push_log.find_one(
+            {
+                "idempotency_key": idempotency_key,
+                "stage": {"$in": ["accepted", "duplicate_suppressed"]},
+                "created_at": {"$gte": (now_utc() - timedelta(minutes=10)).isoformat()},
+            },
+            {"_id": 0, "id": 1},
+        )
+        if recent:
+            entry.update({"stage": "duplicate_suppressed", "result": "duplicate",
+                          "duplicate_of": recent.get("id")})
+            await _log_send(entry)
+            return "duplicate"
+
     entry["stage"] = "sent_to_relay"
-    try:
-        resp = await _client.post("/api/v1/push/trigger", json=payload)
-    except httpx.HTTPError as e:
-        logger.warning(f"send_push: relay error {e}")
-        entry.update({"stage": "rejected", "result": "relay_unreachable", "error": str(e)[:300]})
+    # ── Retry with exponential backoff (Jun-2027, BUG-002) ───────────────
+    # Only transient failures are retried — a network blip or a 5xx. A 401
+    # (bad key) or a 4xx (bad payload) is permanent and retrying it just
+    # burns the relay quota.
+    resp = None
+    last_error: Optional[str] = None
+    for attempt in range(3):
+        if attempt:
+            await asyncio.sleep(RETRY_BACKOFF_SECONDS[attempt - 1])
+            entry["retries"] = attempt
+        try:
+            resp = await _client.post("/api/v1/push/trigger", json=payload)
+        except httpx.HTTPError as e:
+            last_error = str(e)[:300]
+            resp = None
+            continue
+        if resp.status_code < 500:
+            break
+        last_error = f"upstream_{resp.status_code}"
+    if resp is None:
+        logger.warning(f"send_push: relay unreachable after retries: {last_error}")
+        entry.update({"stage": "permanently_failed", "result": "relay_unreachable",
+                      "error": last_error})
         await _log_send(entry)
+        await _dead_letter(entry, payload)
         return "relay_unreachable"
 
     entry["http_status"] = resp.status_code
@@ -456,12 +497,21 @@ async def send_push(
         entry.update({"stage": "rejected", "result": "key_missing"})
         await _log_send(entry)
         return "key_missing"
+    if resp.status_code >= 500:
+        logger.warning(f"send_push: upstream {resp.status_code} after retries")
+        entry.update({"stage": "permanently_failed", "result": f"upstream_{resp.status_code}"})
+        await _log_send(entry)
+        await _dead_letter(entry, payload)
+        return f"upstream_{resp.status_code}"
     if resp.status_code >= 400:
         logger.warning(f"send_push: upstream {resp.status_code} {resp.text[:300]}")
         entry.update({"stage": "rejected", "result": f"upstream_{resp.status_code}"})
         await _log_send(entry)
         return f"upstream_{resp.status_code}"
-    entry.update({"stage": "accepted", "result": "sent"})
+    # `relay_accepted` is the FURTHEST state the server can prove on its own.
+    # Anything beyond it (fcm_accepted, device_received, displayed, opened)
+    # can only come from the handset — see /push/receipt.
+    entry.update({"stage": "accepted", "relay_stage": "relay_accepted", "result": "sent"})
     await _log_send(entry)
     return "sent"
 
@@ -644,6 +694,24 @@ async def push_diagnostics(
             "by_stage": {s["_id"]: s["n"] for s in stages},
             "by_result": {r["_id"]: r["n"] for r in results},
         },
+        # Jun-2027 (BUG-002) — the only PROOF of real delivery. The relay
+        # accepting a job says nothing about Firebase or the handset; these
+        # counts come from the app itself reporting what it actually saw.
+        "device_evidence": {
+            "received": await db.push_receipts.count_documents({"stage": "device_received"}),
+            "displayed": await db.push_receipts.count_documents({"stage": "displayed"}),
+            "opened": await db.push_receipts.count_documents({"stage": "opened"}),
+            "last": await db.push_receipts.find({}, {"_id": 0}).sort("at", -1).limit(10).to_list(10),
+            "note": (
+                "Zero received with a healthy accepted count means the message "
+                "dies between the relay/Firebase and the phone — check the FCM "
+                "service account behind the relay, not this app."
+            ),
+        },
+        "dead_letter": {
+            "total": await db.push_dead_letter.count_documents({}),
+            "recent": await db.push_dead_letter.find({}, {"_id": 0}).sort("created_at", -1).limit(10).to_list(10),
+        },
         "devices": {
             "total": len(devices),
             "registered": len(registered),
@@ -695,3 +763,89 @@ async def push_diagnostics_user(
         "recent_sends": sends,
         "in_app_notifications": await db.notifications.count_documents({"user_id": user["id"]}),
     }
+
+#: Backoff between relay retries, in seconds (attempt 2 and attempt 3).
+RETRY_BACKOFF_SECONDS = (1.0, 4.0)
+
+
+async def _dead_letter(entry: Dict[str, Any], payload: Dict[str, Any]) -> None:
+    """Park a permanently failed send so it is visible, not lost.
+
+    Nothing re-sends automatically: a notification that is minutes stale is
+    usually worse than no notification, and the admin diagnostics screen
+    surfaces the backlog so a real person decides.
+    """
+    try:
+        from core.db import db
+        from core.utils import now_utc as _now
+        await db.push_dead_letter.insert_one({
+            "id": entry.get("id"),
+            "created_at": _now().isoformat(),
+            "result": entry.get("result"),
+            "error": entry.get("error"),
+            "retries": entry.get("retries", 0),
+            "category": entry.get("category"),
+            "idempotency_key": entry.get("idempotency_key"),
+            "recipients": entry.get("recipients", [])[:20],
+            "title": entry.get("title"),
+        })
+    except Exception as e:  # pragma: no cover
+        logger.info(f"dead-letter write skipped: {e}")
+
+
+class PushReceipt(BaseModel):
+    """What the HANDSET saw. The only evidence of real delivery we can get."""
+    stage: str = Field(..., max_length=24)   # device_received | displayed | opened
+    idempotency_key: Optional[str] = Field(default=None, max_length=120)
+    action_url: Optional[str] = Field(default=None, max_length=200)
+    channel_id: Optional[str] = Field(default=None, max_length=40)
+    app_state: Optional[str] = Field(default=None, max_length=16)   # foreground | background | killed
+    platform: Optional[str] = Field(default=None, max_length=16)
+
+
+RECEIPT_STAGES = {"device_received", "displayed", "opened"}
+
+
+@router.post("/push/receipt")
+async def push_receipt(
+    body: PushReceipt,
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """The phone confirms a notification actually arrived / was opened.
+
+    Jun-2027 (BUG-002). A 2xx from the push relay proves only that the relay
+    accepted the job; it says nothing about Firebase, the handset or the
+    notification tray. The app now reports back, so `device_received`,
+    `displayed` and `opened` are recorded from real evidence — and a send
+    that never reaches a device is finally distinguishable from one that did.
+    """
+    from core.db import db
+    from core.utils import now_utc as _now
+
+    if body.stage not in RECEIPT_STAGES:
+        raise HTTPException(status_code=400, detail="Unsupported receipt stage")
+    ts = _now().isoformat()
+    await db.push_receipts.insert_one({
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "stage": body.stage,
+        "idempotency_key": body.idempotency_key,
+        "action_url": body.action_url,
+        "channel_id": body.channel_id,
+        "app_state": body.app_state,
+        "platform": body.platform,
+        "at": ts,
+    })
+    # Stamp the originating send so one row tells the whole story.
+    if body.idempotency_key:
+        origin = await db.push_log.find_one(
+            {"idempotency_key": body.idempotency_key, "stage": "accepted"},
+            {"_id": 1},
+            sort=[("created_at", -1)],
+        )
+        if origin:
+            await db.push_log.update_one(
+                {"_id": origin["_id"]},
+                {"$set": {f"device_{body.stage}_at": ts, "device_stage": body.stage}},
+            )
+    return {"ok": True, "recorded": body.stage}

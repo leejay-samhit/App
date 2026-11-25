@@ -7670,6 +7670,12 @@ async def _take_snapshot(kind: str = "auto", note: Optional[str] = None,
         await db.db_snapshots.update_many(
             {"id": {"$in": expired_ids}}, {"$set": {"purged": True}},
         )
+        # Jun-2027 (INFRA-001). Flagging alone never frees a byte: this
+        # environment still held 309 snapshots and 34,858 chunks (~3.3 GB),
+        # and every new auto-snapshot writes on top of that pile — which is
+        # what made the scheduled backup time out against Atlas. The
+        # scheduler deliberately does NOT delete on a live pod; the admin
+        # action POST /admin/backups/free-space reclaims retired chunks.
     doc.pop("_id", None)
     return {"id": snap_id, "counts": counts, "created_at": doc["created_at"], "skipped": skipped}
 

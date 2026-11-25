@@ -15,7 +15,7 @@ import { BrandingProvider, useFontFamily, useThemeEpoch } from "../src/branding"
 import { ChatSettingsProvider } from "../src/chat-settings";
 import { LocationGate } from "../src/location-gate";
 import TamperBlockedScreen from "../src/tamper-blocked-screen";
-import { registerForPush } from "../src/push";
+import { registerForPush, reportPushReceipt } from "../src/push";
 import { GoogleRedirectHandler } from "../src/google-redirect-handler";
 import { BiometricEnrollPrompt } from "../src/biometric-enroll-prompt";
 import { ContentWidthProvider, TABLET_MAX_WIDTH } from "../src/content-width";
@@ -288,17 +288,37 @@ function RootLayoutInner() {
       }
     };
 
+    // Jun-2027 (BUG-002) — every notification this handset actually sees is
+    // reported back, so the server can prove delivery instead of assuming it
+    // from a relay 2xx.
+    const seenSub = Notifications.addNotificationReceivedListener((notification) => {
+      const data = notification?.request?.content?.data || {};
+      reportPushReceipt("device_received", data, "foreground");
+      reportPushReceipt("displayed", data, "foreground");
+    });
+
     // Warm tap — user taps a banner while the app is open.
     const tapSub = Notifications.addNotificationResponseReceivedListener((response) => {
-      handleData(response.notification?.request?.content?.data || {});
+      const data = response.notification?.request?.content?.data || {};
+      // A tap proves the notification was displayed, even when the app was
+      // asleep and never saw the "received" event.
+      reportPushReceipt("device_received", data, "background");
+      reportPushReceipt("opened", data, "background");
+      handleData(data);
     });
 
     // Cold start — if a push *launched* the app, the response is queued.
     Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (response) handleData(response.notification?.request?.content?.data || {});
+      if (response) {
+        const data = response.notification?.request?.content?.data || {};
+        reportPushReceipt("device_received", data, "killed");
+        reportPushReceipt("opened", data, "killed");
+        handleData(data);
+      }
     }).catch(() => {});
 
     return () => {
+      seenSub.remove();
       tapSub.remove();
     };
   }, []);
