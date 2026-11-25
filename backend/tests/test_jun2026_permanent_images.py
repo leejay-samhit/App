@@ -23,7 +23,7 @@ from pymongo import MongoClient
 BASE = os.environ.get("PROBE_BASE", "http://localhost:8001/api")
 T = 60
 
-ADMIN = {"email": "support@slangcart.com", "password": "3)Ywxtic"}
+ADMIN = {"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}
 VENDOR = {"email": "testvendor@test.com", "password": "Test@1234"}
 
 #: A real, stable, permissively-licensed photo we are allowed to fetch.

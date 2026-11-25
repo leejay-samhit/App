@@ -1,3 +1,4 @@
+import os
 """Iter106 (testing agent) — gaps not covered by test_nov2026_layout_classification_cod.py.
 
 Runs against the PUBLIC url (EXPO_PUBLIC_BACKEND_URL from frontend/.env).
@@ -25,7 +26,7 @@ BASE = _env("/app/frontend/.env", "EXPO_PUBLIC_BACKEND_URL").rstrip("/") + "/api
 MDB = MongoClient(_env("/app/backend/.env", "MONGO_URL"))[_env("/app/backend/.env", "DB_NAME")]
 T = 30
 TAG = "TEST_" + uuid.uuid4().hex[:6]
-ADMIN = {"email": "support@slangcart.com", "password": "3)Ywxtic"}
+ADMIN = {"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}
 VENDOR = {"email": "testvendor@test.com", "password": "Test@1234"}
 BUYER = {"email": "testbuyer@test.com", "password": "Test@1234"}
 COD_OK = "401f3c2b-362a-4cfe-9d25-1e432f7ab97e"

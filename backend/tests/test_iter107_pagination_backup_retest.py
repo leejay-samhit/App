@@ -25,7 +25,7 @@ def _env(path, key):
 ROOT = (os.environ.get("EXPO_PUBLIC_BACKEND_URL") or _env("/app/frontend/.env", "EXPO_PUBLIC_BACKEND_URL")).rstrip("/")
 BASE = f"{ROOT}/api"
 T = 120
-ADMIN = {"email": "support@slangcart.com", "password": "3)Ywxtic"}
+ADMIN = {"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}
 VENDOR = {"email": "testvendor@test.com", "password": "Test@1234"}
 MDB = MongoClient(_env("/app/backend/.env", "MONGO_URL"))[_env("/app/backend/.env", "DB_NAME")]
 

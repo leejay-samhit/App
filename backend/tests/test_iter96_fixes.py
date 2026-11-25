@@ -46,7 +46,7 @@ async def clear_pending(c, ah):
 
 async def main():
     async with httpx.AsyncClient(timeout=90) as c:
-        ah = {"Authorization": f"Bearer {(await c.post(f'{BASE}/auth/login', json={'email': 'support@slangcart.com', 'password': '3)Ywxtic'})).json()['token']}"}
+        ah = {"Authorization": f"Bearer {(await c.post(f'{BASE}/auth/login', json={'email': 'support@slangcart.com', 'password': os.environ.get("ADMIN_PASSWORD", "")})).json()['token']}"}
         vh = {"Authorization": f"Bearer {(await c.post(f'{BASE}/auth/login', json={'email': 'testvendor@test.com', 'password': 'Test@1234'})).json()['token']}"}
         await clear_pending(c, ah)
 

@@ -43,7 +43,7 @@ def vendor_token():
 
 @pytest.fixture(scope="session")
 def admin_token():
-    tok = _login("support@slangcart.com", "3)Ywxtic")
+    tok = _login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
     assert tok, "admin login failed"
     return tok
 

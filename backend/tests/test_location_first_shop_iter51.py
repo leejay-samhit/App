@@ -17,7 +17,7 @@ assert BASE_URL, "EXPO_PUBLIC_BACKEND_URL missing"
 BASE_URL = BASE_URL.rstrip("/")
 
 ADMIN_EMAIL = "support@slangcart.com"
-ADMIN_PASS = "3)Ywxtic"
+ADMIN_PASS = os.environ.get("ADMIN_PASSWORD", "")
 USER_EMAIL = "leejay@gmail.com"
 USER_PASS = "Just@4me"
 VENDOR_EMAIL = "brightkittu@slangcart.com"

@@ -16,7 +16,7 @@ load_dotenv(Path(__file__).resolve().parents[2] / "frontend" / ".env", override=
 BASE = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/") + "/api"
 MDB = MongoClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]]
 USER = {"email": "testbuyer@test.com", "password": "Test@1234"}
-ADMIN = {"email": "support@slangcart.com", "password": "3)Ywxtic"}
+ADMIN = {"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}
 S = requests.Session()
 
 

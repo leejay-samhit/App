@@ -26,7 +26,7 @@ def tok(e, p):
 
 @pytest.fixture(scope="module")
 def A():
-    return tok("support@slangcart.com", "3)Ywxtic")
+    return tok("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 
 
 def master(A):

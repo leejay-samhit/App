@@ -1,0 +1,44 @@
+{
+  "summary": "Frontend-only test of /vendor/catalogue-backup at mobile viewport 375x667, logged in as a newly created TEST_ approved vendor (no vendor password exists in the creds file, so the token was minted and put into localStorage). Steps that PASSED: screen loads; Download backup on web gives slangcart-catalogue-2026-11-25.json with format=slangcart.vendor-catalogue, version=2, tax_basis=gst_inclusive, and the product has catalogue_id, pricing.selling_price=100 and inventory.stock=100; picking the v1 Dal fixture shows 'Format version 1 · upgraded v1→v2' and '✓ 1 ready'; Merge #1 shows 'Restored 1 product' with 2 photos saved; Merge #2 shows 'Updated 1' and the export API still reports total=1, so there is no duplicate Dal; the mixed file shows '✕ 1 will be skipped: #2 TEST_i135 Bad: selling price must be a number (got str)' and merging it restores 1 and skips 1. Step that FAILED: the version-99 file. The backend returns 422 with the right message, but on web NO error is shown, because Alert.alert does nothing in react-native-web. The screen silently goes back to its empty state.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/vendor/me/catalogue/validate", "issue": "will_update only counts catalogue_id matches (routes/backup.py:202-212). Import falls back to matching by NAME for records with no catalogue_id (backup.py:234-235). So re-checking the v1 Dal fixture when Dal already exists returns will_update=0, the UI shows '✓ 1 ready' without '(1 will update existing)', and then import says 'Updated 1'. The preview and the result don't match."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "VendorCatalogueBackup error/notice alerts on web", "issue": "Alert.alert is a no-op in react-native-web. On web these never show: 'Couldn't read the file' (version 99 / 422 unsupported_version, bad JSON, wrong format), 'Nothing to back up' (empty catalogue: tap does nothing visible), 'Backup failed' and 'Restore failed'. The Replace confirm (catalogue-backup.tsx:209) can never be confirmed on web either, so Replace is dead on web (not clicked per instructions; found by code review). Fix: use the existing src/notify.ts helper (window.alert/confirm on web) or show an inline error Text. Reference: /app/frontend/app/vendor/catalogue-backup.tsx:62,82,136,202,209", "testID": "catalogue-pick / catalogue-export / catalogue-replace", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Re-pick an existing v1 file → check box", "issue": "The check box doesn't say 'will update existing' even though Merge then updates (see the validate will_update issue above).", "affected_testIDs": ["catalogue-check"]}
+    ],
+    "design_issues": [
+      {"screen": "vendor/catalogue-backup", "issues": [
+        "'1 products in this file': plural is wrong (catalogue-backup.tsx:275).",
+        "A repeat merge shows '✅ Restored 0 products as hidden drafts.' above the Updated line. Hide this line when created=0 (line 181).",
+        "'Updated 1 product that were already in this shop': grammar should be was/were (line 184). Same with '1 record failed checks and were not imported' (line 195).",
+        "The back button (backup-back) is 40x40, below the 44pt minimum touch target."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/tests/iter135_seed_vendor.py", "/tmp/i135/v99.json", "/tmp/i135/mixed.json", "/tmp/i135/export.json"],
+  "action_items": [
+    "HIGH: replace Alert.alert in catalogue-backup.tsx with a cross-platform notify/confirm (src/notify.ts) or an inline error box, so the v99/unsupported-version error, bad-file errors, 'Nothing to back up', backup/restore failures and the Replace confirm work on web.",
+    "Make /vendor/me/catalogue/validate will_update use the same matching as import: name fallback when a record has no catalogue_id.",
+    "Fix plural/grammar text and hide 'Restored 0' when nothing was created.",
+    "Make backup-back at least 44x44."
+  ],
+  "critical_code_review_comments": [
+    "routes/backup.py is 1368 lines. Split it (export / validate / import / images).",
+    "The exported media.images are relative '/api/img/<hash>.jpg' URLs. That works on the same server, but a file moved to a different deployment needs the import to resolve them against the source host. Worth checking that this is intended."
+  ],
+  "updated_files": ["/app/tests/iter135_seed_vendor.py (new helper, test-only)"],
+  "success_rate": {"backend": "not tested (frontend only)", "frontend": "86% (6/7 checks; version-99 error alert not shown on web)"},
+  "seed_data_creation": "Created user TEST_i135-vendor-929e9b (test_i135-vendor-929e9b@test.com, approved vendor, shop 'TEST_ i135 Shop'). Its products (hidden drafts) were left in place: 'Dal' id fecd0dc2-8c75-4939-b10d-5e6a3102d434 and 'TEST_i135 Good' id 6368edda-e94e-417f-9893-bcb5a608b7f2. Replace mode was NOT used. No seeded or user data was touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Vendor auth: run `python3 /app/tests/iter135_seed_vendor.py token` to mint a fresh 15-minute token for the TEST_ vendor (state in /tmp/iter135_vendor.json; use the `create` arg for a new vendor), then localStorage.setItem('auth_token', token) on web before going to /vendor/catalogue-backup. The file picker works with page.expect_file_chooser around clicking catalogue-pick. Export download works with page.expect_download.",
+  "rca_of_issue": "v99 alert missing: the backend validate returns 422 {code: unsupported_version, message: 'Catalogue version 99 is not supported...'}. onPickFile catches it and calls Alert.alert, which does nothing on react-native-web, then sets parsed=null, so the user sees nothing. will_update mismatch: validate builds the 'existing' set only from catalogue_id, while import matches by name for v1 records that have no catalogue_id."
+}

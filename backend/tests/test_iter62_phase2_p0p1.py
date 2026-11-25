@@ -27,7 +27,7 @@ BASE_URL = os.environ.get(
 API = f"{BASE_URL}/api"
 
 ADMIN_EMAIL = "support@slangcart.com"
-ADMIN_PASSWORD = "3)Ywxtic"
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 VENDOR_EMAIL = "testvendor@test.com"
 VENDOR_PASSWORD = "Test@1234"
 VENDOR_ID = "1115f762-0a4f-474e-bbdb-6227a06f08b1"

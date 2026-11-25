@@ -28,7 +28,7 @@ async def main():
     from core.db import db
     from core.security import hash_password, verify_password
 
-    h = login("support@slangcart.com", "3)Ywxtic").json()
+    h = login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", "")).json()
     ah = {"Authorization": f"Bearer {h.get('access_token') or h.get('token')}"}
 
     # ── 1. new signup → recoverable

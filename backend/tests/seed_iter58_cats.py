@@ -10,7 +10,7 @@ import requests
 
 BASE = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://slangcart-tracking.preview.emergentagent.com").rstrip("/")
 ADMIN_EMAIL = "support@slangcart.com"
-ADMIN_PW = "3)Ywxtic"
+ADMIN_PW = os.environ.get("ADMIN_PASSWORD", "")
 
 CATS = ["ITER58_Electronics", "ITER58_Fashion", "ITER58_Home"]
 

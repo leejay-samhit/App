@@ -3,7 +3,7 @@ import os, json, sys, requests
 from dotenv import load_dotenv
 load_dotenv('/app/frontend/.env')
 API = (os.environ.get('EXPO_BACKEND_URL') or os.environ.get('EXPO_PUBLIC_BACKEND_URL')).rstrip('/') + "/api"
-tok = requests.post(f"{API}/auth/login", json={"email": "support@slangcart.com", "password": "3)Ywxtic"}, timeout=30).json()
+tok = requests.post(f"{API}/auth/login", json={"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}, timeout=30).json()
 tok = tok.get("token") or tok.get("access_token")
 H = {"Authorization": f"Bearer {tok}"}
 out = {}

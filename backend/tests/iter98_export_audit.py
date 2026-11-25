@@ -80,7 +80,7 @@ def audit(wb, label, wallet_sheets_skip=True):
 
 
 def main():
-    A = tok("support@slangcart.com", "3)Ywxtic")
+    A = tok("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
     r = requests.get(f"{BASE}/admin/wallet/export/groupwise", headers=A, timeout=180)
     print("admin export", r.status_code, r.headers.get("content-type"), len(r.content))
     wb = load_workbook(io.BytesIO(r.content), read_only=True)

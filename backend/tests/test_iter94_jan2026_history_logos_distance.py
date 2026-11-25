@@ -29,7 +29,7 @@ BASE_URL = os.environ.get(
 
 UA = {"User-Agent": "curl/8.5.0"}
 
-ADMIN = {"email": "support@slangcart.com", "password": "3)Ywxtic"}
+ADMIN = {"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}
 VENDOR = {"email": "testvendor@test.com", "password": "Test@1234"}
 BUYER = {"email": "testbuyer@test.com", "password": "Test@1234"}
 RIDER = {"email": "rider_test@test.com", "password": "Test@1234"}

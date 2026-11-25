@@ -27,7 +27,7 @@ BASE_URL = os.environ["EXPO_BACKEND_URL" if "EXPO_BACKEND_URL" in os.environ
 BASE_URL = BASE_URL.rstrip("/")
 API = f"{BASE_URL}/api"
 
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 BUYER = ("testbuyer@test.com", "Test@1234")
 VENDOR = ("testvendor@test.com", "Test@1234")
 MANAGER = ("productsmanager@test.com", "Manager@123")

@@ -21,7 +21,7 @@ import requests
 BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://slangcart-tracking.preview.emergentagent.com").rstrip("/")
 
 ADMIN_EMAIL = "support@slangcart.com"
-ADMIN_PASSWORD = "3)Ywxtic"
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 # Note (iter 53): the DB is a fresh instance, so the users mentioned in
 # /app/memory/test_credentials.md (leejay@, knasar786@, brightkittu@) do
 # NOT exist. Falling back to the test users that DO exist —

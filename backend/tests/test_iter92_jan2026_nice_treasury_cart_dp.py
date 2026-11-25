@@ -23,7 +23,7 @@ if not BASE_URL:
             if ln.startswith("EXPO_PUBLIC_BACKEND_URL="):
                 BASE_URL = ln.split("=", 1)[1].strip().strip('"').rstrip("/")
 
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 VENDOR = ("testvendor@test.com", "Test@1234")
 BUYER = ("testbuyer@test.com", "Test@1234")
 RIDER = ("rider_test@test.com", "Test@1234")

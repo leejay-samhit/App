@@ -70,7 +70,7 @@ async def main():
     ts = datetime.now(timezone.utc).isoformat()
     async with httpx.AsyncClient(timeout=120) as c:
         ah = {"Authorization": "Bearer " + (await c.post(f"{BASE}/auth/login", json={
-            "email": "support@slangcart.com", "password": "3)Ywxtic"})).json()["token"]}
+            "email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")})).json()["token"]}
         m0, sc0, x0 = await snapshot(c, ah)
         comps = m0.get("components") or {}
         print("baseline master keys:", {k: m0.get(k) for k in ("cashback_receivable", "vendor_receivable", "receivables_total", "pending_collections", "net_worth")})

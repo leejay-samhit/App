@@ -49,7 +49,7 @@ def vendor():
 
 @pytest.fixture(scope="module")
 def admin():
-    tok, u = _login("support@slangcart.com", "3)Ywxtic")
+    tok, u = _login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
     return {"token": tok, "user": u}
 
 

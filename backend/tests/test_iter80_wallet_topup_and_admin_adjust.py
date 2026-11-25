@@ -12,7 +12,7 @@ import pytest
 
 BASE = (os.environ.get("EXPO_BACKEND_URL") or os.environ["EXPO_PUBLIC_BACKEND_URL"]).rstrip("/")
 
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 VENDOR = ("testvendor@test.com", "Test@1234")
 BUYER = ("testbuyer@test.com", "Test@1234")
 

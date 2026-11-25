@@ -32,7 +32,7 @@ def tok(e, p):
 @pytest.fixture(scope="module")
 def H():
     return {
-        "admin": tok("support@slangcart.com", "3)Ywxtic"),
+        "admin": tok("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", "")),
         "vendor": tok("testvendor@test.com", "Test@1234"),
         "buyer": tok("testbuyer@test.com", "Test@1234"),
         "rider": tok("rider_test@test.com", "Test@1234"),

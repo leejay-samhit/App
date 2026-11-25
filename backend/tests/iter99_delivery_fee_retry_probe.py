@@ -1,3 +1,4 @@
+import os
 # Iter99 probe — can an unfunded delivery fee be both paid on a later re-delivery AND
 # recovered again as an open `delivery_fee` advance (double recovery / duplicate rows)?
 import uuid
@@ -14,7 +15,7 @@ def _env(p, k):
 BASE = _env("/app/frontend/.env", "EXPO_PUBLIC_BACKEND_URL").rstrip("/") + "/api"
 db = MongoClient(_env("/app/backend/.env", "MONGO_URL"))[_env("/app/backend/.env", "DB_NAME")]
 A = {"Authorization": "Bearer " + requests.post(f"{BASE}/auth/login", json={
-    "email": "support@slangcart.com", "password": "3)Ywxtic"}, timeout=60).json()["token"]}
+    "email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}, timeout=60).json()["token"]}
 tag = uuid.uuid4().hex[:6]
 vid, cid, dpid, oid = f"TEST_vdf_{tag}", f"TEST_cdf_{tag}", f"TEST_dpdf_{tag}", f"TEST_odf_{tag}"
 db.users.insert_many([

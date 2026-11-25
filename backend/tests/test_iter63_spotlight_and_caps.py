@@ -17,7 +17,7 @@ if _fe.exists():
 
 BASE_URL = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/")
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "support@slangcart.com")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "3)Ywxtic")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSWORD", ""))
 VENDOR_EMAIL = "testvendor@test.com"
 VENDOR_PASSWORD = "Test@1234"
 

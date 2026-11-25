@@ -38,7 +38,7 @@ async def main() -> None:
     async with httpx.AsyncClient(timeout=90) as c:
         ah = {"Authorization": "Bearer " + (await c.post(
             f"{BASE}/auth/login",
-            json={"email": "support@slangcart.com", "password": "3)Ywxtic"},
+            json={"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")},
         )).json()["token"]}
         bh = {"Authorization": "Bearer " + (await c.post(
             f"{BASE}/auth/login",

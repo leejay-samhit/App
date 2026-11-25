@@ -32,7 +32,7 @@ API = f"{BASE_URL}/api"
 HEADERS_BASE = {"User-Agent": "curl/8.5.0", "Content-Type": "application/json"}
 
 ADMIN_EMAIL = "support@slangcart.com"
-ADMIN_PASSWORD = "3)Ywxtic"
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 VENDOR_EMAIL = "testvendor@test.com"
 VENDOR_PASSWORD = "Test@1234"
 BUYER_EMAIL = "testbuyer@test.com"

@@ -1,8 +1,9 @@
+import os
 """E2E: chat audit — deleted message recovery + txt export (super admin only)."""
 import requests
 
 B = "https://slangcart-tracking.preview.emergentagent.com/api"
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 A = ("testbuyer@test.com", "Test@1234")
 BOB = ("testbuyer2@test.com", "Test@1234")
 PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="

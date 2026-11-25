@@ -37,7 +37,7 @@ BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://slangcart-tracking
 API = f"{BASE_URL}/api"
 
 ADMIN_EMAIL = "support@slangcart.com"
-ADMIN_PASSWORD = "3)Ywxtic"
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 PAID_EMAIL = "freetier1@test.com"
 PAID_PASSWORD = "Just@4me"
 

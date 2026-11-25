@@ -645,7 +645,32 @@ async def cancel_my_order(order_id: str, user: Dict[str, Any] = Depends(get_curr
     # Flip status + refund wallet if paid via wallet.
     from datetime import datetime, timezone
     ts = datetime.now(timezone.utc).isoformat()
-    await db.orders.update_one({"id": order_id}, {"$set": {"status": "cancelled", "cancelled_at": ts, "cancelled_by": "user"}})
+    # Nov 2026 — ATOMIC claim. Two taps / two devices cancelling at once used
+    # to both pass the status check above and refund the wallet twice.
+    claimed = await db.orders.find_one_and_update(
+        {"id": order_id, "user_id": user["id"], "status": "placed",
+         "delivery_info_updated_at": {"$in": [None, ""]}},
+        {"$set": {"status": "cancelled", "cancelled_at": ts, "cancelled_by": "user"}},
+    )
+    if not claimed:
+        raise HTTPException(status_code=409, detail="This order was already cancelled or is being processed.")
+    # Nov 2026 — put the stock back (it was decremented at checkout and never
+    # restored on cancellation). Once per order line, recorded in history.
+    from core.inventory import record_movement
+    for it in (o.get("items") or []):
+        pid, qty = it.get("product_id"), int(float(it.get("quantity") or it.get("qty") or 0))
+        if not pid or qty <= 0:
+            continue
+        if it.get("variant_id"):
+            await db.products.update_one(
+                {"id": pid, "variants.id": it["variant_id"]},
+                {"$inc": {"variants.$.stock": qty, "stock": qty}},
+            )
+        else:
+            await db.products.update_one({"id": pid}, {"$inc": {"stock": qty}})
+        await record_movement(pid, qty, "order_cancelled", ref=order_id, actor_id=user["id"],
+                              variant_id=it.get("variant_id"))
+    await db.orders.update_one({"id": order_id}, {"$set": {"stock_restored": True}})
     # Refund the wallet-funded portion (full total for wallet orders,
     # `wallet_paid` slice for Wallet+COD combos, nothing for pure COD).
     paid_via = (o.get("paid_via") or "").lower()

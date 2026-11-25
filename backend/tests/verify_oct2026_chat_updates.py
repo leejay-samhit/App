@@ -16,7 +16,7 @@ import time
 import httpx
 
 BASE = os.environ.get("E2E_BASE", "http://localhost:8001/api")
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 BUYER = ("testbuyer@test.com", "Test@1234")
 
 

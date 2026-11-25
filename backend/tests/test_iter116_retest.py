@@ -10,7 +10,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 
 load_dotenv("/app/backend/.env")
 BASE = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/")
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 LAT, LNG = 13.7484, 79.7027
 GEO = {"strict_location": "true", "lat": LAT, "lng": LNG}
 PUB = {"$or": [{"is_published": True}, {"is_published": {"$exists": False}}]}

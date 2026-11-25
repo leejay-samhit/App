@@ -23,7 +23,7 @@ BASE = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "http://localhost:8001").rstrip
 MONGO_URL = os.environ.get("MONGO_URL") or "mongodb://localhost:27017"
 DB_NAME = os.environ.get("DB_NAME") or "referral_ecom_db"
 
-ADMIN = {"email": "support@slangcart.com", "password": "3)Ywxtic"}
+ADMIN = {"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}
 VENDOR = {"email": "testvendor@test.com", "password": "Test@1234"}
 BUYER = {"email": "testbuyer@test.com", "password": "Test@1234"}
 

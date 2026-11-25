@@ -33,7 +33,7 @@ assert BASE_URL, "EXPO_PUBLIC_BACKEND_URL must be set"
 API = BASE_URL + "/api"
 UA = {"User-Agent": "curl/8.5.0"}
 
-ADMIN = {"email": "support@slangcart.com", "password": "3)Ywxtic"}
+ADMIN = {"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}
 VENDOR = {"email": "testvendor@test.com", "password": "Test@1234"}
 BUYER = {"email": "testbuyer@test.com", "password": "Test@1234"}
 

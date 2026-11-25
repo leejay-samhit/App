@@ -20,7 +20,7 @@ if not BASE_URL:
 BUYER_EMAIL = "testbuyer@test.com"
 BUYER_PASSWORD = "Test@1234"
 ADMIN_EMAIL = "support@slangcart.com"
-ADMIN_PASSWORD = "3)Ywxtic"
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 
 
 # ─── Shared fixtures ──────────────────────────────────────────────────

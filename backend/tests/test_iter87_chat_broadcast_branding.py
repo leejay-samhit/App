@@ -16,7 +16,7 @@ import requests
 
 BASE = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/") + "/api"
 
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 BUYER = ("testbuyer@test.com", "Test@1234")
 VENDOR = ("testvendor@test.com", "Test@1234")
 

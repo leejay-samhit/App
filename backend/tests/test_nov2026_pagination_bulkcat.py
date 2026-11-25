@@ -26,7 +26,7 @@ def _login(email, pw):
 
 @pytest.fixture(scope="module")
 def admin():
-    return _login("support@slangcart.com", "3)Ywxtic")
+    return _login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 
 
 def _walk(url, headers, page, params=None):

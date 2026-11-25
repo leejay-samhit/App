@@ -21,7 +21,7 @@ def _env(path, key):
 ROOT = (os.environ.get("EXPO_PUBLIC_BACKEND_URL") or _env("/app/frontend/.env", "EXPO_PUBLIC_BACKEND_URL")).rstrip("/")
 BASE = f"{ROOT}/api"
 T = 90
-ADMIN = {"email": "support@slangcart.com", "password": "3)Ywxtic"}
+ADMIN = {"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}
 VENDOR = {"email": "testvendor@test.com", "password": "Test@1234"}
 LIVE = "https://images.pexels.com/photos/5650016/pexels-photo-5650016.jpeg"
 LIVE2 = "https://images.unsplash.com/photo-1523275335684-37898b6baf30"

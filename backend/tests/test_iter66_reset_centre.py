@@ -54,7 +54,7 @@ async def main():
     await db.products.insert_one({"id": str(uuid.uuid4()), "vendor_id": uid, "name": "Iter66 Reset Widget", "price": 10.0, "is_published": False})
 
     try:
-        h = login("support@slangcart.com", "3)Ywxtic")
+        h = login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 
         man = requests.get(f"{BASE}/admin/backup/account/{uid}/manifest", headers=h, timeout=90).json()
         names = {c["name"]: c["count"] for c in man["collections"]}

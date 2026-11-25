@@ -5,7 +5,7 @@ import pytest
 import requests
 
 BASE = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/")
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 LAT, LNG = 13.7484, 79.7027
 
 

@@ -20,7 +20,7 @@ from openpyxl import load_workbook
 BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://slangcart-tracking.preview.emergentagent.com").rstrip("/")
 HEADERS_UA = {"User-Agent": "curl/8.5.0", "Content-Type": "application/json"}
 
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 VENDOR = ("testvendor@test.com", "Test@1234")
 BUYER = ("testbuyer@test.com", "Test@1234")
 

@@ -8172,6 +8172,10 @@ async def on_startup():
         # per-mobile / per-IP send counters behind the rate limit.
         from core import otply as _otply
         await _otply.ensure_indexes()
+        # Catalogue (Nov 2026): stable ids + stock movement history.
+        from core import inventory as _inventory
+        await _inventory.ensure_indexes()
+        await db.products.create_index([("vendor_id", 1), ("catalogue_id", 1)], sparse=True)
         # SIM Binding + Device Binding (Jun 2027).
         from core import binding as _binding
         await _binding.ensure_indexes()

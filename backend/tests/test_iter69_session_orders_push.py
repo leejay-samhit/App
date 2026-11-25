@@ -242,7 +242,7 @@ class TestAdminOrdersEnrichment:
 
     @pytest.fixture(scope="class")
     def admin_tok(self):
-        return _login("support@slangcart.com", "3)Ywxtic")
+        return _login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 
     @pytest.fixture(scope="class")
     def order_manager_tok(self):

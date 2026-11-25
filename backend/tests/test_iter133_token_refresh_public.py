@@ -9,7 +9,7 @@ FE_ENV = dotenv_values("/app/frontend/.env")
 BASE_URL = (os.environ.get("EXPO_BACKEND_URL") or FE_ENV.get("EXPO_PUBLIC_BACKEND_URL")).rstrip("/")
 API = f"{BASE_URL}/api"
 BUYER = ("testbuyer@test.com", "Test@1234")
-ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD") or "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD") or os.environ.get("ADMIN_PASSWORD", ""))
 S = {}
 
 

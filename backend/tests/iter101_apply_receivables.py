@@ -1,3 +1,4 @@
+import os
 """Iter101 — FIX8 applications 403 with VALID bodies + admin receivables tie.
 Run: cd /app/backend && python3 tests/iter101_apply_receivables.py
 """
@@ -26,7 +27,7 @@ async def main():
         r = await c.post(f"{BASE}/auth/login", json={"email": "testbuyer@test.com", "password": "Test@1234"})
         bh = {"Authorization": "Bearer " + r.json()["token"]}
         await asyncio.sleep(3)
-        r = await c.post(f"{BASE}/auth/login", json={"email": "support@slangcart.com", "password": "3)Ywxtic"})
+        r = await c.post(f"{BASE}/auth/login", json={"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")})
         ah = {"Authorization": "Bearer " + r.json()["token"]}
         bodies = {
             "/service/apply": {"service_name": "TEST Plumbing", "service_category": "Plumber", "pincode": "517644", "charge": 100},

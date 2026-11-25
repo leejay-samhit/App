@@ -20,7 +20,7 @@ BASE_URL = os.environ.get("EXPO_BACKEND_URL", "https://slangcart-tracking.previe
 API = f"{BASE_URL}/api"
 UA = {"User-Agent": "curl/8.5.0"}
 
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 BUYER = ("testbuyer@test.com", "Test@1234")
 VENDOR = ("testvendor@test.com", "Test@1234")
 

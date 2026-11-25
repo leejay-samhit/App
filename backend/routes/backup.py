@@ -35,7 +35,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pymongo import ReplaceOne
 
@@ -77,11 +77,36 @@ def _strip_for_export(doc: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ───────────────────────────── EXPORT ─────────────────────────────
+# Nov 2026 — versioned through core/catalogue (schema registry). An APK that
+# sends no `version` gets v1 (it labels the file v1 itself); the new screen
+# asks for the current version.
+
+@router.get("/catalogue/schemas")
+async def catalogue_schemas(_: Dict[str, Any] = Depends(get_current_user)):
+    from core.catalogue import registry_info
+    return registry_info()
+
+
+@router.get("/vendor/me/stock-movements")
+async def vendor_stock_movements(
+    product_id: str = Query(""),
+    limit: int = Query(50, ge=1, le=200),
+    vendor: Dict[str, Any] = Depends(require_vendor_user),
+):
+    """Stock history for the caller's own products only."""
+    q: Dict[str, Any] = {"vendor_id": vendor["id"]}
+    if product_id:
+        q["product_id"] = product_id
+    rows = await db.stock_movements.find(q, {"_id": 0, "vendor_id": 0}).sort("at", -1).to_list(limit)
+    return {"movements": rows}
+
 
 @router.get("/vendor/me/catalogue/export")
 async def vendor_export_catalogue(
+    request: Request,
     offset: int = Query(0, ge=0),
     limit: int = Query(10, ge=1, le=25),
+    version: Optional[int] = Query(None),
     vendor: Dict[str, Any] = Depends(require_vendor_user),
 ):
     """One page of the vendor's catalogue, images included.
@@ -90,31 +115,128 @@ async def vendor_export_catalogue(
     photos — the client keeps calling with a bumped `offset` until
     `has_more` is false and writes ONE file at the end.
     """
-    total = await db.products.count_documents({"vendor_id": vendor["id"]})
-    # Jun 2026 — `_id` is the unique tie-breaker. Sorting on `created_at`
-    # alone let pages overlap whenever products share a timestamp (a bulk
-    # import writes hundreds in the same second), so an exported file had
-    # duplicate rows AND silently missed products.
-    docs = await db.products.find({"vendor_id": vendor["id"]}, {"_id": 0}) \
+    from core import catalogue as cat
+    ver = cat.LEGACY_DEFAULT_VERSION if version is None else version
+    if ver not in cat.SCHEMAS:
+        raise HTTPException(status_code=400, detail={
+            "code": "unsupported_version",
+            "message": f"Cannot export version {ver}. Supported: {sorted(cat.SCHEMAS)}"})
+    q = {"vendor_id": vendor["id"]}
+    total = await db.products.count_documents(q)
+    # `id` is the unique tie-breaker so pages never overlap or skip rows.
+    docs = await db.products.find(q, {"_id": 0}) \
         .sort([("created_at", 1), ("id", 1)]).skip(offset).limit(limit).to_list(limit)
+    # Photos in permanent storage are exported as ABSOLUTE links so the file
+    # can be restored on another Slangcart server (which copies them in).
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    proto = request.headers.get("x-forwarded-proto") or ("https" if "localhost" not in host else "http")
+    base = f"{proto}://{host}" if host else ""
+
+    def _abs(u: Any) -> Any:
+        return f"{base}{u}" if base and isinstance(u, str) and u.startswith("/api/img/") else u
+
+    out, lost = [], set()
+    for d in docs:
+        if d.get("image_url"):
+            d["image_url"] = _abs(d["image_url"])
+        if isinstance(d.get("images"), list):
+            d["images"] = [_abs(u) for u in d["images"]]
+        if not d.get("catalogue_id"):
+            # Stable public id, persisted so later exports and re-imports agree.
+            d["catalogue_id"] = cat.catalogue_id_for(vendor["id"], d["id"])
+            await db.products.update_one({"id": d["id"], "catalogue_id": {"$exists": False}},
+                                         {"$set": {"catalogue_id": d["catalogue_id"]}})
+        rec, lost_fields = cat.export_record(d, ver)
+        lost.update(lost_fields)
+        out.append(rec)
     return {
         "format": EXPORT_FORMAT,
-        "version": EXPORT_VERSION,
+        "version": ver,
         "exported_at": now_utc().isoformat(),
         "vendor": {
-            "id": vendor["id"],
             "email": vendor.get("email"),
             "shop_name": vendor.get("shop_name") or vendor.get("name"),
         },
+        "tax_basis": "gst_inclusive",
         "total": total,
         "offset": offset,
         "limit": limit,
         "has_more": (offset + len(docs)) < total,
-        "products": [_strip_for_export(d) for d in docs],
+        "fields_not_representable": sorted(lost),
+        "products": out,
     }
 
 
 # ───────────────────────────── IMPORT ─────────────────────────────
+
+async def _prepare_records(products: List[Any], version: int, dry_run: bool) -> List[Dict[str, Any]]:
+    """Migrate + validate + (unless dry_run) store embedded photos."""
+    from core import catalogue as cat
+    from core.catalogue_images import store_embedded_images
+    out = []
+    for idx, raw in enumerate(products):
+        res = cat.to_internal(raw, version)
+        res["index"] = idx
+        res["name"] = (raw.get("name") if isinstance(raw, dict) else None) or f"record {idx + 1}"
+        if not res["errors"]:
+            rep = await store_embedded_images(res["internal"], dry_run=dry_run)
+            for r in rep["rejected"]:
+                res["warnings"].append(f"photo {r['field']} dropped: {r['reason']}")
+            res["images_stored"] = rep["stored"]
+        out.append(res)
+    return out
+
+
+def _file_version(payload: Dict[str, Any]) -> int:
+    from core import catalogue as cat
+    try:
+        return cat.detect(payload.get("format"), payload.get("version"))
+    except cat.CatalogueError as e:
+        raise HTTPException(status_code=422, detail={"code": e.code, "message": e.message, **e.details})
+
+
+def _check_chunk(products: Any) -> List[Any]:
+    from core.catalogue import MAX_PRODUCTS_PER_CHUNK
+    if not isinstance(products, list):
+        raise HTTPException(status_code=400, detail="products must be a list")
+    if len(products) > MAX_PRODUCTS_PER_CHUNK:
+        raise HTTPException(status_code=413, detail=f"Send at most {MAX_PRODUCTS_PER_CHUNK} products per request")
+    return products
+
+
+@router.post("/vendor/me/catalogue/validate")
+async def vendor_validate_catalogue(
+    payload: Dict[str, Any] = Body(...),
+    vendor: Dict[str, Any] = Depends(require_vendor_user),
+):
+    """Dry run: detect version, migrate and validate one chunk. Writes nothing."""
+    version = _file_version(payload)
+    products = _check_chunk(payload.get("products") or [])
+    prepared = await _prepare_records(products, version, dry_run=True)
+    ids = [p["internal"].get("catalogue_id") for p in prepared if not p["errors"] and p["internal"].get("catalogue_id")]
+    existing = set()
+    if ids:
+        existing = {r["catalogue_id"] async for r in db.products.find(
+            {"vendor_id": vendor["id"], "catalogue_id": {"$in": ids}}, {"_id": 0, "catalogue_id": 1})}
+    # Records without an id (old v1 files) match by product name on import.
+    names = [p["internal"]["name"] for p in prepared if not p["errors"] and not p["internal"].get("catalogue_id")]
+    existing_names = set()
+    if names:
+        existing_names = {r["name"] async for r in db.products.find(
+            {"vendor_id": vendor["id"], "name": {"$in": names}}, {"_id": 0, "name": 1})}
+    will_update = sum(1 for p in prepared if not p["errors"] and (
+        p["internal"].get("catalogue_id") in existing
+        if p["internal"].get("catalogue_id") else p["internal"]["name"] in existing_names))
+    return {
+        "format": EXPORT_FORMAT, "version": version,
+        "migrations": prepared[0]["migrations"] if prepared else [],
+        "total": len(products),
+        "valid": sum(1 for p in prepared if not p["errors"]),
+        "will_update": will_update,
+        "failed": [{"index": p["index"], "name": p["name"], "errors": p["errors"]} for p in prepared if p["errors"]],
+        "warnings": [{"index": p["index"], "name": p["name"], "warnings": p["warnings"]} for p in prepared if p["warnings"]][:50],
+    }
+
 
 @router.post("/vendor/me/catalogue/import")
 async def vendor_import_catalogue(
@@ -124,32 +246,29 @@ async def vendor_import_catalogue(
     """Restore a page of products into the CALLING vendor's account.
 
     Body:
-      products   : list of product objects from an export file (required)
+      format, version: the file header (absent = legacy v1 client)
+      products   : list of product records from the file (≤ 25)
       mode       : "merge" (default) | "replace"
       first_chunk: true on the first call — only then does "replace" wipe the
-                   vendor's existing products, so a multi-chunk restore
-                   doesn't delete what the previous chunk just inserted.
-      restore_session: an id the client keeps for the whole file. Every row
-                   this restore creates or updates is stamped with it, and
-                   stamped rows are never matched again — otherwise a file
-                   listing the same product name in two different chunks had
-                   its second chunk overwrite the row the first chunk had just
-                   created, silently losing a product.
+                   vendor's existing products.
+      restore_session: an id the client keeps for the whole file; rows it
+                   touched are never matched twice (duplicates in one file).
+
+    Matching (merge): same shop + same `catalogue_id` → update. Records with
+    no catalogue_id (very old files) fall back to the shop's product NAME.
+    Ownership always comes from the caller, never from the file.
     """
-    products: List[Dict[str, Any]] = payload.get("products") or []
+    version = _file_version(payload)
+    products = _check_chunk(payload.get("products") or [])
     mode = (payload.get("mode") or "merge").lower()
     first_chunk = bool(payload.get("first_chunk"))
     session_id = str(payload.get("restore_session") or "").strip()[:64]
     if mode not in ("merge", "replace"):
         raise HTTPException(status_code=400, detail="mode must be 'merge' or 'replace'")
-    if not isinstance(products, list):
-        raise HTTPException(status_code=400, detail="products must be a list")
 
     wiped = 0
     if mode == "replace" and first_chunk:
-        # Jun 2026 — delete by QUERY, not by a capped id list. The old code
-        # read the first 5,000 ids and deleted those, so a larger catalogue
-        # was only partly replaced.
+        # Delete by QUERY so a large catalogue is fully replaced.
         mine = [m["id"] async for m in db.products.find(
             {"vendor_id": vendor["id"]}, {"_id": 0, "id": 1},
         ) if m.get("id")]
@@ -159,38 +278,43 @@ async def vendor_import_catalogue(
             await db.cart_items.delete_many({"product_id": {"$in": mine[i:i + 500]}})
 
     from core.image_compress import compress_product_payload
-    from core.image_store import merge_reports, persist_product_images
+    from core.image_store import merge_reports, persist_product_images, normalize_gallery
+    from core.inventory import record_movement
     from core.variants import apply_variants_to_payload
+    import time as _time
 
-    created = 0
-    updated = 0
-    skipped: List[str] = []
-    #: name -> still-unclaimed existing product ids in this shop (see below).
+    prepared = await _prepare_records(products, version, dry_run=False)
+    created = updated = 0
+    duplicates: List[str] = []
+    failed: List[Dict[str, Any]] = []
+    warnings: List[Dict[str, Any]] = []
+    skipped: List[str] = []                 # legacy field for older APKs
     name_matches: Dict[str, List[str]] = {}
+    seen_ids: set = set()
     stamped_at = now_utc().isoformat()
     docs: List[Dict[str, Any]] = []
+    movements: List[tuple] = []
     image_report: Dict[str, Any] = {"imported": 0, "reused": 0, "failed": 0, "failures": [], "deferred": 0}
-    import time as _time
-    from core.image_store import normalize_gallery
     deadline = _time.monotonic() + RESTORE_IMAGE_BUDGET_SECONDS
-    for raw in products:
-        if not isinstance(raw, dict):
-            skipped.append("not an object")
+    for item in prepared:
+        name = item["name"]
+        if item["errors"]:
+            failed.append({"index": item["index"], "name": name, "errors": item["errors"]})
+            skipped.append(f"{name}: {item['errors'][0]}")
             continue
-        name = str(raw.get("name") or "").strip()
-        price = float(raw.get("price") or 0)
-        if not name:
-            skipped.append("missing name")
+        if item["warnings"]:
+            warnings.append({"index": item["index"], "name": name, "warnings": item["warnings"]})
+        body = item["internal"]
+        name = body["name"]
+        price = body["price"]
+        cid = body.get("catalogue_id")
+        if cid and cid in seen_ids:
+            duplicates.append(name)
+            skipped.append(f"{name}: duplicate in file")
             continue
-        if price <= 0:
-            skipped.append(f"{name}: price must be > 0")
-            continue
-        body = {k: v for k, v in raw.items() if k not in OWNERSHIP_FIELDS}
+        if cid:
+            seen_ids.add(cid)
         body = compress_product_payload(body)
-        # Jun 2026 — copy every external image into permanent storage so a
-        # restored catalogue doesn't go blank when the source CDN rotates.
-        # Shape-normalise always; download within this request's budget and
-        # leave the rest to the background repair worker.
         if "images" in body:
             body["images"] = normalize_gallery(body.get("images"))
         if _time.monotonic() > deadline:
@@ -205,6 +329,7 @@ async def vendor_import_catalogue(
             except Exception:
                 body["image_import_status"] = "pending"
                 image_report["deferred"] += 1
+        image_report["imported"] += item.get("images_stored", 0)
         body = apply_variants_to_payload(body, price)
         ownership = {
             "vendor_id": vendor["id"],
@@ -220,63 +345,58 @@ async def vendor_import_catalogue(
             "delivery_pincodes": vendor.get("delivery_pincodes") or [],
             "restored_from_backup": True,
         }
-        # Jun 2026 — Idempotent merge. The export strips product ids (a
-        # restore can land in a different shop), so the shop's own product
-        # NAME is the natural key: restoring the same file twice must update
-        # the product, not create a second copy of it. "replace" wiped the
-        # catalogue on the first chunk, so there is nothing to match.
-        # A shop may legitimately hold two products with the SAME name, and a
-        # file may list that name twice. Each existing row is therefore
-        # claimed at most once: the 1st "Red Saree" in the file updates the 1st
-        # in the shop, the 2nd updates the 2nd, and a 3rd with no partner left
-        # is created. Rows already touched by THIS restore session are skipped,
-        # so a name split across two upload chunks no longer has the second
-        # chunk overwrite what the first chunk just created.
+        stamp = {"restored_at": stamped_at, "updated_at": stamped_at}
+        if session_id:
+            stamp["restore_session"] = session_id
+        target = None
         if mode == "merge":
-            if name not in name_matches:
-                q: Dict[str, Any] = {"vendor_id": vendor["id"], "name": name}
-                if session_id:
-                    q["restore_session"] = {"$ne": session_id}
-                # An APK installed before `restore_session` existed sends no
-                # id, so its chunks share no key and a name split across two
-                # chunks can still merge onto one row. There is no reliable
-                # server-side substitute (a time window would make a repeat
-                # restore duplicate the whole catalogue, which is worse), so
-                # the legacy path keeps its original behaviour and the real
-                # fix is for the owner to install the new build.
-                rows = await db.products.find(
-                    q, {"_id": 0, "id": 1},
-                ).sort("id", 1).to_list(500)
-                name_matches[name] = [r["id"] for r in rows]
-            pool = name_matches[name]
-            if pool:
-                target = pool.pop(0)
-                # Never take a live product offline: a restore over a running
-                # shop refreshes the data and leaves publishing as it was.
-                stamp = {"restored_at": stamped_at}
-                if session_id:
-                    stamp["restore_session"] = session_id
-                await db.products.update_one(
-                    {"id": target}, {"$set": {**body, **ownership, **stamp}},
-                )
-                updated += 1
-                continue
+            if cid:
+                q: Dict[str, Any] = {"vendor_id": vendor["id"], "catalogue_id": cid}
+                row = await db.products.find_one(q, {"_id": 0, "id": 1, "stock": 1, "restore_session": 1})
+                if row and session_id and row.get("restore_session") == session_id:
+                    duplicates.append(name)              # same file, earlier chunk
+                    skipped.append(f"{name}: duplicate in file")
+                    continue
+                target = row
+            else:
+                # Legacy files without ids: the shop's product NAME, each
+                # existing row claimed at most once per restore session.
+                if name not in name_matches:
+                    q = {"vendor_id": vendor["id"], "name": name}
+                    if session_id:
+                        q["restore_session"] = {"$ne": session_id}
+                    rows = await db.products.find(q, {"_id": 0, "id": 1, "stock": 1}).sort("id", 1).to_list(500)
+                    name_matches[name] = rows
+                pool = name_matches[name]
+                target = pool.pop(0) if pool else None
+        if target:
+            # Never take a live product offline: publishing stays as it was.
+            await db.products.update_one({"id": target["id"]}, {"$set": {**body, **ownership, **stamp}})
+            delta = int(body.get("stock") or 0) - int(target.get("stock") or 0)
+            if delta:
+                movements.append((target["id"], delta, "catalogue_import"))
+            updated += 1
+            continue
+        new_id = str(uuid.uuid4())
         docs.append({
-            "id": str(uuid.uuid4()),
+            "id": new_id,
             **body,
             **ownership,
-            "restored_at": stamped_at,
-            **({"restore_session": session_id} if session_id else {}),
+            **stamp,
             "created_at": now_utc().isoformat(),
-            # Owner's choice: restored items are drafts until reviewed, and
-            # publishing remains an admin action.
+            # Owner's choice: restored items are drafts until an admin publishes.
             "is_published": False,
         })
+        if body.get("stock"):
+            movements.append((new_id, int(body["stock"]), "catalogue_import"))
 
+    if docs:
+        await db.products.insert_many(docs)
+        created = len(docs)
+    for pid, delta, reason in movements:
+        await record_movement(pid, delta, reason, ref=session_id or None, vendor_id=vendor["id"],
+                              actor_id=vendor["id"])
     if docs or updated:
-        if docs:
-            await db.products.insert_many(docs)
-            created = len(docs)
         try:
             from routes.products_public import bust_products_public_caches
             bust_products_public_caches()
@@ -290,8 +410,13 @@ async def vendor_import_catalogue(
             except Exception:
                 pass
 
+    total = len(products)
     return {
-        "ok": True, "created": created, "updated": updated,
+        "ok": True, "format": EXPORT_FORMAT, "version": version,
+        "migrations": prepared[0]["migrations"] if prepared else [],
+        "total": total, "created": created, "updated": updated,
+        "skipped_duplicates": len(duplicates), "failed": failed, "warnings": warnings[:50],
+        "status": "complete" if not failed else ("partial" if (created or updated) else "failed"),
         "wiped": wiped, "skipped": skipped, "mode": mode,
         "images_imported": image_report["imported"],
         "images_reused": image_report["reused"],

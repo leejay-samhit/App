@@ -27,7 +27,7 @@ def buyer():
 
 @pytest.fixture(scope="module")
 def admin():
-    return _login("support@slangcart.com", "3)Ywxtic")
+    return _login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 
 
 @pytest.mark.parametrize("path", ["/auth/me", "/products", "/cart", "/orders/me", "/services", "/services/categories",

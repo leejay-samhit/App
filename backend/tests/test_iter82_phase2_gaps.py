@@ -33,7 +33,7 @@ BASE_URL = (os.environ.get("EXPO_PUBLIC_BACKEND_URL")
 if not BASE_URL:
     BASE_URL = "https://slangcart-tracking.preview.emergentagent.com"
 
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 VENDOR = ("testvendor@test.com", "Test@1234")
 BUYER = ("testbuyer@test.com", "Test@1234")
 

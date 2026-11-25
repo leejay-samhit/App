@@ -20,7 +20,7 @@ def tok(e, p):
     return {"Authorization": f"Bearer {d.get('access_token') or d.get('token')}"}
 
 
-A = tok("support@slangcart.com", "3)Ywxtic")
+A = tok("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 B = tok("testbuyer@test.com", "Test@1234")
 
 

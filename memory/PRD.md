@@ -3259,3 +3259,9 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - Tests: iter132 security 29/29, iter133 13/13, regressions green. Open owner actions: rotate secrets + purge .env/keystore from git, prod mock flag, admin password reveal decision. Report: memory/SECURITY_AUDIT_2027-06.md
 
 - Jun 2027: rotated JWT_SECRET, ADMIN_PASSWORD, PASSWORD_RECOVERY_FERNET_KEY (now platform secrets, not in .env). Fernet loader accepts a passphrase (SHA-256 derived). Old recoverable password copies can no longer be revealed (encrypted with old key) — use Reset & reveal. Tests read ADMIN_PASSWORD/JWT_SECRET from os.environ.
+
+## Nov 2026 — Vendor catalogue v2 (schema registry + migrations)
+- core/catalogue.py (v1 legacy, v2 current), core/catalogue_images.py, core/inventory.py; routes in routes/backup.py (schemas, validate, import, export?version, stock-movements).
+- Fixed: name-only matching, no version check, 500 on bad price, protected-field injection, base64 in DB, cancel not restocking, double refund on concurrent cancel.
+- Tests: tests/test_iter134_catalogue.py 32/32 with fixture tests/fixtures/slangcart-catalogue-2026-11-03.json (reconstructed — original upload not found).
+- Report: memory/CATALOGUE_REPORT_2026-11.md

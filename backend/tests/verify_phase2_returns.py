@@ -22,7 +22,7 @@ from core.db import db  # noqa: E402
 
 BASE = "http://localhost:8001/api"
 H = {"User-Agent": "curl/8.5.0"}
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 BUYER = ("testbuyer@test.com", "Test@1234")
 VENDOR = ("testvendor@test.com", "Test@1234")
 ADDR = {"name": "T", "phone": "9999999999", "line1": "1 Main St", "city": "Srikalahasti",

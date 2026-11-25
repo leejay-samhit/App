@@ -23,7 +23,7 @@ from pymongo import MongoClient
 BASE_URL = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/")
 API = f"{BASE_URL}/api"
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "support@slangcart.com")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "3)Ywxtic")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSWORD", ""))
 MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
 DB_NAME = os.environ.get("DB_NAME", "referral_ecom_db")
 

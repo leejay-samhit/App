@@ -58,7 +58,7 @@ def buyer_headers():
 
 @pytest.fixture(scope="module")
 def admin_headers():
-    return _login("support@slangcart.com", "3)Ywxtic")
+    return _login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 
 
 # --- Phase 4A edge cases ---------------------------------------------------

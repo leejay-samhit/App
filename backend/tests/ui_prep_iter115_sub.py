@@ -14,7 +14,7 @@ def db():
 
 
 def hdr():
-    t = requests.post(f"{BASE}/api/auth/login", json={"email": "support@slangcart.com", "password": "3)Ywxtic"}).json()["token"]
+    t = requests.post(f"{BASE}/api/auth/login", json={"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}).json()["token"]
     return {"Authorization": f"Bearer {t}"}
 
 

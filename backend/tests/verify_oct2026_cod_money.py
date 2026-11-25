@@ -27,7 +27,7 @@ from core.db import db  # noqa: E402
 from core import gst as gst_engine  # noqa: E402
 
 BASE = "http://localhost:8001/api"
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 VENDOR = ("testvendor@test.com", "Test@1234")
 BUYER = ("testbuyer@test.com", "Test@1234")
 RIDER = ("rider_test@test.com", "Test@1234")

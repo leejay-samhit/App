@@ -30,7 +30,7 @@ if not BASE_URL:
                 break
 BASE_URL = (BASE_URL or "").rstrip("/")
 
-ADMIN = {"email": "support@slangcart.com", "password": "3)Ywxtic"}
+ADMIN = {"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}
 CUSTOMER = {"email": "leejay@gmail.com", "password": "Just@4me"}
 VENDOR_A = {"email": "brightkittu@slangcart.com", "password": "Just@4me"}     # 3 kittu products
 VENDOR_B = {"email": "knasar786@gmail.com", "password": "Just@4me"}           # 0 products

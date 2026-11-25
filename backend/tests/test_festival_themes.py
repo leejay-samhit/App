@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 BASE = os.environ.get("PROBE_BASE", "http://localhost:8001/api")
 TIMEOUT = 30
 
-ADMIN = {"email": "support@slangcart.com", "password": "3)Ywxtic"}
+ADMIN = {"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}
 BUYER = {"email": "testbuyer@test.com", "password": "Test@1234"}
 
 EXPECTED_IDS = [

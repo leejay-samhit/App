@@ -33,7 +33,7 @@ def login(email, password):
 
 
 async def main():
-    h = login("support@slangcart.com", "3)Ywxtic")
+    h = login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
     created = requests.post(f"{BASE}/admin/shop-layout", headers=h, timeout=60, json={
         "block_type": "banner_slider",
         "scope": "home",

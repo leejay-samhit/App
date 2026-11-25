@@ -10,7 +10,7 @@ from pymongo import MongoClient
 load_dotenv("/app/backend/.env")
 BASE = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/")
 DB = MongoClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]]
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 BUYER = ("testbuyer@test.com", "Test@1234")
 
 

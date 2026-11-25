@@ -1,3 +1,4 @@
+import os
 """Iter100 — membership batch API e2e: checkout under a per-shop cashback
 override, frozen rate, delivery settlement (no dup rows), product re-approval
 hiding from the public shop, reveal-phone real POST, admin config guards,
@@ -42,7 +43,7 @@ async def main():
     pid = None
     buyer = await db.users.find_one({"email": BUYER}, {"_id": 0, "id": 1, "wallet_balance": 1})
     async with httpx.AsyncClient(timeout=90) as c:
-        ah = await login(c, "support@slangcart.com", "3)Ywxtic"); await asyncio.sleep(2)
+        ah = await login(c, "support@slangcart.com", os.environ.get("ADMIN_PASSWORD", "")); await asyncio.sleep(2)
         vh = await login(c, "testvendor@test.com", "Test@1234"); await asyncio.sleep(2)
         bh = await login(c, BUYER, "Test@1234")
         nw0 = (await c.get(f"{BASE}/vendor/me/net-worth", headers=vh)).json()

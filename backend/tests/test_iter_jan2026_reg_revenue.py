@@ -22,7 +22,7 @@ assert BASE_URL, "EXPO_PUBLIC_BACKEND_URL missing from env"
 BASE_URL = BASE_URL.rstrip("/")
 
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "support@slangcart.com")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "3)Ywxtic")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSWORD", ""))
 
 
 # ---------- fixtures ----------

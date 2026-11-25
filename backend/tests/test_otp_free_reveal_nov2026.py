@@ -11,7 +11,7 @@ BASE_URL = (os.environ.get('EXPO_BACKEND_URL') or os.environ.get('EXPO_PUBLIC_BA
 API = f"{BASE_URL}/api"
 db = MongoClient(os.environ['MONGO_URL'])[os.environ['DB_NAME']]
 
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 BUYER = ("testbuyer@test.com", "Test@1234")
 REAL_SEND_NO = "9999912301"     # only number that triggers a real WhatsApp send
 NEW_NO_A = "9999912302"

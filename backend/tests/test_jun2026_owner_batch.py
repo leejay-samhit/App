@@ -12,7 +12,7 @@ import sys
 import httpx
 
 BASE = os.environ.get("BASE_URL", "https://slangcart-tracking.preview.emergentagent.com") + "/api"
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 VENDOR = ("testvendor@test.com", "Test@1234")
 BUYER = ("testbuyer@test.com", "Test@1234")
 

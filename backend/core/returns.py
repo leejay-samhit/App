@@ -455,6 +455,12 @@ async def restore_inventory(ret: Dict[str, Any], *, txn_id: Optional[str] = None
             )
         else:
             await db.products.update_one({"id": it["product_id"]}, {"$inc": {"stock": qty}})
+        try:
+            from core.inventory import record_movement
+            await record_movement(it["product_id"], qty, "return_restock", ref=txn_id,
+                                  variant_id=it.get("variant_id"))
+        except Exception:
+            pass
         fresh = await db.products.find_one({"id": it["product_id"]}, {"_id": 0, "stock": 1})
         restored.append({
             "product_id": it["product_id"],

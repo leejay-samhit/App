@@ -1,3 +1,4 @@
+import os
 """Iter101 — REAL UPI-manual approval path through the public API (FIX1/FIX2):
 seed a TEST_ joiner + PENDING manual payment, fire 4 concurrent admin approvals,
 then 2 sequential ones. Expect member ₹50, revenue ₹50, ONE GST row, direct_added
@@ -49,7 +50,7 @@ async def main():
     s0 = await adm()
     try:
         async with httpx.AsyncClient(timeout=60) as c:
-            r = await c.post(f"{BASE}/auth/login", json={"email": "support@slangcart.com", "password": "3)Ywxtic"})
+            r = await c.post(f"{BASE}/auth/login", json={"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")})
             ah = {"Authorization": "Bearer " + r.json()["token"]}
             rs = await asyncio.gather(*[c.post(f"{BASE}/admin/payments/{pay_id}/approve", headers=ah, json={}) for _ in range(4)])
             print("concurrent approve codes:", [x.status_code for x in rs])

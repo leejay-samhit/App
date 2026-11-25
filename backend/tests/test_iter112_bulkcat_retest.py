@@ -1,3 +1,4 @@
+import os
 # iter112 retest — bulk-category sets both sub fields, public filter follows the new shelf,
 # unknown category 400, Recharge tree as mapping target.
 import pytest
@@ -18,7 +19,7 @@ CAT_ID = "test-cat-iter112"
 
 @pytest.fixture(scope="module")
 def admin():
-    r = requests.post(f"{BASE}/auth/login", json={"email": "support@slangcart.com", "password": "3)Ywxtic"}, timeout=30)
+    r = requests.post(f"{BASE}/auth/login", json={"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}, timeout=30)
     if r.status_code != 200:
         pytest.skip("admin login failed")
     return {"Authorization": "Bearer " + r.json()["token"]}

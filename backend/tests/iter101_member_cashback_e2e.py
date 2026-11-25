@@ -1,3 +1,4 @@
+import os
 """Iter101 — free-account vs member shopping cashback (real COD orders), admin
 subscription-config guard (no persist on 400), service/apply 403, ledger ties.
 Restores settings, per-shop override and the testbuyer flag.
@@ -63,7 +64,7 @@ async def main():
     orig_paid = buyer.get("registration_paid")
     pid = None
     async with httpx.AsyncClient(timeout=90) as c:
-        ah = await login(c, "support@slangcart.com", "3)Ywxtic"); await asyncio.sleep(3)
+        ah = await login(c, "support@slangcart.com", os.environ.get("ADMIN_PASSWORD", "")); await asyncio.sleep(3)
         vh = await login(c, "testvendor@test.com", "Test@1234"); await asyncio.sleep(3)
         bh = await login(c, BUYER, "Test@1234")
         cfg0 = (await c.get(f"{BASE}/admin/subscription/config", headers=ah)).json()

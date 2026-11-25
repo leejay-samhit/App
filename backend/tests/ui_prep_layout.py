@@ -1,3 +1,4 @@
+import os
 # UI helper: python ui_prep_layout.py setup|teardown  (ids saved in /tmp/ui_layout_ids.json)
 import json
 import sys
@@ -14,7 +15,7 @@ def _env(path, key):
 BASE = _env("/app/frontend/.env", "EXPO_PUBLIC_BACKEND_URL").rstrip("/") + "/api"
 db = MongoClient(_env("/app/backend/.env", "MONGO_URL"))[_env("/app/backend/.env", "DB_NAME")]
 h = {"Authorization": "Bearer " + requests.post(f"{BASE}/auth/login", json={
-    "email": "support@slangcart.com", "password": "3)Ywxtic"}).json()["token"]}
+    "email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}).json()["token"]}
 F = "/tmp/ui_layout_ids.json"
 
 if sys.argv[1] == "setup":

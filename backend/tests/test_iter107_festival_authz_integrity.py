@@ -10,7 +10,7 @@ if not BASE_URL:
             BASE_URL = line.split("=", 1)[1].strip().strip('"').rstrip("/")
 API = f"{BASE_URL}/api"
 
-ADMIN = {"email": "support@slangcart.com", "password": "3)Ywxtic"}
+ADMIN = {"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}
 BUYER = {"email": "testbuyer@test.com", "password": "Test@1234"}
 
 

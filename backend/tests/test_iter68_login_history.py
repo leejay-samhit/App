@@ -132,7 +132,7 @@ class TestLoginHistory:
         assert requests.get(f"{BASE}/auth/me", headers=_auth(tok_a), timeout=TIMEOUT).status_code == 401
 
     def test_a6_admin_login_history_super_only(self):
-        admin_tok = _login("support@slangcart.com", "3)Ywxtic")
+        admin_tok = _login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
         assert admin_tok, "admin login failed (rate limit?)"
         u = requests.get(f"{BASE}/admin/users", headers=_auth(admin_tok),
                          params={"q": "testbuyer@test.com"}, timeout=TIMEOUT).json()
@@ -203,7 +203,7 @@ class TestAdminPasswords:
             assert "password_recovery_ciphertext" not in (check or {})
 
     def test_c2_password_reveal_403_for_scoped_managers(self):
-        admin_tok = _login("support@slangcart.com", "3)Ywxtic")
+        admin_tok = _login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
         assert admin_tok
         u = requests.get(f"{BASE}/admin/users", headers=_auth(admin_tok),
                          params={"q": "testbuyer@test.com"}, timeout=TIMEOUT).json()
@@ -221,7 +221,7 @@ class TestAdminPasswords:
             assert r2.status_code == 403, f"{email} reset-reveal -> {r2.status_code}"
 
     def test_c3_super_admin_reset_reveal_then_login(self):
-        admin_tok = _login("support@slangcart.com", "3)Ywxtic")
+        admin_tok = _login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
         assert admin_tok
         tag = uuid.uuid4().hex[:8]
         email = f"iter68pw_{tag}@test.com"

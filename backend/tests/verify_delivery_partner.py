@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BASE = os.environ["EXPO_BACKEND_URL"].rstrip("/") + "/api"
 BUYER = ("testbuyer@test.com", "Test@1234")
 VENDOR = ("testvendor@test.com", "Test@1234")
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 DP_EMAIL = f"rider-{uuid.uuid4().hex[:6]}@test.com"
 DP_PW = "Rider@1234"
 

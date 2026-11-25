@@ -27,7 +27,7 @@ def tok(e, p):
 
 @pytest.fixture(scope="module")
 def H():
-    return {"a": tok("support@slangcart.com", "3)Ywxtic"), "v": tok("testvendor@test.com", "Test@1234")}
+    return {"a": tok("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", "")), "v": tok("testvendor@test.com", "Test@1234")}
 
 
 def bal():

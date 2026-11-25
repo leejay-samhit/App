@@ -25,7 +25,7 @@ PIN = "135790"
 
 def _login():
     r = requests.post(f"{BASE}/auth/login",
-                      json={"email": "support@slangcart.com", "password": "3)Ywxtic"}, timeout=T)
+                      json={"email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}, timeout=T)
     assert r.status_code == 200, r.text[:200]
     return {"Authorization": f"Bearer {r.json()['token']}"}
 

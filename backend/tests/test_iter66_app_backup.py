@@ -38,7 +38,7 @@ async def swap_pin(new_hash):
 async def main():
     old_hash = await swap_pin(hash_password(PIN))
     try:
-        h = login("support@slangcart.com", "3)Ywxtic")
+        h = login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 
         man = requests.get(f"{BASE}/admin/backup/manifest", headers=h, timeout=120).json()
         print("manifest:", man["total_documents"], "docs in", len(man["collections"]), "collections")

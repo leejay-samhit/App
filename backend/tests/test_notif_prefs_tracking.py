@@ -19,7 +19,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 BASE = os.environ.get("TEST_BASE", "http://localhost:8001/api")
 BUYER = ("testbuyer@test.com", "Test@1234")
 VENDOR = ("testvendor@test.com", "Test@1234")
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 PIN = "517644"
 ADDRESS = {
     "name": "Test Buyer", "phone": "9876543210", "line1": "1 Test Street", "line2": "",

@@ -1,3 +1,4 @@
+import os
 """Oct-2026 iter-90 — verification for everything in this batch that the
 Razorpay harness does not cover.
 
@@ -94,7 +95,7 @@ async def main() -> None:
               again["recovered"] == 0.0, str(again))
 
         async with httpx.AsyncClient(timeout=60) as c:
-            atok = await login(c, "support@slangcart.com", "3)Ywxtic")
+            atok = await login(c, "support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
             btok = await login(c, "testbuyer@test.com", "Test@1234")
             ah = {"Authorization": f"Bearer {atok}"}
             bh = {"Authorization": f"Bearer {btok}"}

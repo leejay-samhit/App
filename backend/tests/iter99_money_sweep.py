@@ -72,7 +72,7 @@ print("  ", lf)
 
 print("\n== Receivables tie ==")
 A = {"Authorization": "Bearer " + requests.post(f"{BASE}/auth/login", json={
-    "email": "support@slangcart.com", "password": "3)Ywxtic"}, timeout=60).json()["token"]}
+    "email": "support@slangcart.com", "password": os.environ.get("ADMIN_PASSWORD", "")}, timeout=60).json()["token"]}
 nw = requests.get(f"{BASE}/admin/finance/net-worth", headers=A, timeout=60).json()
 m = nw["master"]
 open_adv = sum(float(r["amount"]) - float(r.get("recovered") or 0) for r in db.vendor_outstanding.find(

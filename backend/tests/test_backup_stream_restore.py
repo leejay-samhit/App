@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
 
 BASE = os.environ.get("TEST_BASE", "http://localhost:8001/api")
-ADMIN = (os.environ.get("ADMIN_EMAIL", "support@slangcart.com"), os.environ.get("ADMIN_PASSWORD", "3)Ywxtic"))
+ADMIN = (os.environ.get("ADMIN_EMAIL", "support@slangcart.com"), os.environ.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSWORD", "")))
 TEST_PIN = "135790"
 pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
 

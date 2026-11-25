@@ -22,7 +22,7 @@ def h(t):
     return {"Authorization": f"Bearer {t}", "Content-Type": "application/json"}
 
 def main():
-    admin_t = login("support@slangcart.com", "3)Ywxtic")
+    admin_t = login("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 
     seeded = []
     # Ensure names are distinct + easy to spot

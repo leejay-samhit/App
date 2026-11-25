@@ -12,7 +12,7 @@
  */
 import React, { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -24,12 +24,15 @@ import { Platform } from "react-native";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { downloadText } from "../../src/download";
+import { notify } from "../../src/notify";
 
 const EXPORT_FORMAT = "slangcart.vendor-catalogue";
 const EXPORT_PAGE = 10;   // products per export request
 const IMPORT_PAGE = 5;    // products per import request
 
-type Parsed = { products: any[]; vendorEmail?: string; exportedAt?: string };
+type Parsed = { products: any[]; vendorEmail?: string; exportedAt?: string; format?: string; version?: number };
+type Check = { version: number; migrations: string[]; valid: number; willUpdate: number;
+  failed: { index: number; name: string; errors: string[] }[]; warnings: number };
 
 export default function VendorCatalogueBackup() {
   const router = useRouter();
@@ -37,6 +40,7 @@ export default function VendorCatalogueBackup() {
   const [progress, setProgress] = useState("");
   const [parsed, setParsed] = useState<Parsed | null>(null);
   const [result, setResult] = useState<string>("");
+  const [check, setCheck] = useState<Check | null>(null);
 
   // ── Download ────────────────────────────────────────────────────────────
   const onExport = useCallback(async () => {
@@ -47,7 +51,7 @@ export default function VendorCatalogueBackup() {
       let meta: any = null;
       // eslint-disable-next-line no-constant-condition
       while (true) {
-        const r = await api.get<any>("/vendor/me/catalogue/export", { params: { offset, limit: EXPORT_PAGE } });
+        const r = await api.get<any>("/vendor/me/catalogue/export", { params: { offset, limit: EXPORT_PAGE, version: 2 } });
         const d = r.data || {};
         meta = meta || d;
         all.push(...(d.products || []));
@@ -56,13 +60,14 @@ export default function VendorCatalogueBackup() {
         offset += EXPORT_PAGE;
       }
       if (all.length === 0) {
-        Alert.alert("Nothing to back up", "You don't have any products yet.");
+        notify("Nothing to back up", "You don't have any products yet.");
         return;
       }
       const file = {
         format: EXPORT_FORMAT,
-        version: 1,
+        version: meta?.version || 2,
         exported_at: meta?.exported_at || new Date().toISOString(),
+        tax_basis: "gst_inclusive",
         vendor: meta?.vendor || null,
         count: all.length,
         products: all,
@@ -75,7 +80,7 @@ export default function VendorCatalogueBackup() {
       });
       if (res.ok) setResult(`✅ Backed up ${all.length} product${all.length === 1 ? "" : "s"}.`);
     } catch (e) {
-      Alert.alert("Backup failed", formatApiError(e));
+      notify("Backup failed", formatApiError(e));
     } finally { setBusy(""); setProgress(""); }
   }, []);
 
@@ -105,14 +110,33 @@ export default function VendorCatalogueBackup() {
       if (json?.format && json.format !== EXPORT_FORMAT) {
         throw new Error(`Unexpected file type: ${json.format}`);
       }
-      setParsed({
+      const p: Parsed = {
         products,
         vendorEmail: json?.vendor?.email,
         exportedAt: json?.exported_at,
-      });
+        format: json?.format,
+        version: json?.version,
+      };
+      setParsed(p); setCheck(null);
+      // Nov 2026 — check the whole file on the server before anything is
+      // written: version, migrations, and every record's errors.
+      setBusy("import"); setProgress("Checking file…");
+      const agg: Check = { version: 1, migrations: [], valid: 0, willUpdate: 0, failed: [], warnings: 0 };
+      for (let i = 0; i < products.length; i += IMPORT_PAGE) {
+        const r = await api.post<any>("/vendor/me/catalogue/validate", {
+          format: p.format, version: p.version, products: products.slice(i, i + IMPORT_PAGE),
+        });
+        agg.version = r.data.version; agg.migrations = r.data.migrations || [];
+        agg.valid += r.data.valid; agg.willUpdate += r.data.will_update;
+        agg.warnings += (r.data.warnings || []).length;
+        (r.data.failed || []).forEach((f: any) => agg.failed.push({ ...f, index: f.index + i }));
+        setProgress(`Checking ${Math.min(i + IMPORT_PAGE, products.length)} of ${products.length}…`);
+      }
+      setCheck(agg);
     } catch (e: any) {
-      Alert.alert("Couldn't read the file", e?.message || "Please pick a .json backup file.");
-    }
+      notify("Couldn't read the file", formatApiError(e) || e?.message || "Please pick a .json backup file.");
+      setParsed(null);
+    } finally { setBusy(""); setProgress(""); }
   }, []);
 
   // ── Restore ─────────────────────────────────────────────────────────────
@@ -120,6 +144,7 @@ export default function VendorCatalogueBackup() {
     if (!parsed) return;
     setBusy("import"); setResult(""); setProgress("Starting…");
     let created = 0; let wiped = 0; let updatedCount = 0; const skipped: string[] = [];
+    let dupes = 0; let failedCount = 0;
     let imgOk = 0; let imgFail = 0; let imgDeferred = 0;
     const imgReasons: string[] = [];
     // One id for the whole file. The server stamps every row it creates or
@@ -131,6 +156,8 @@ export default function VendorCatalogueBackup() {
         const chunk = parsed.products.slice(i, i + IMPORT_PAGE);
         const r = await api.post<any>("/vendor/me/catalogue/import", {
           products: chunk,
+          format: parsed.format,
+          version: parsed.version,
           mode,
           first_chunk: i === 0,
           restore_session: restoreSession,
@@ -138,6 +165,8 @@ export default function VendorCatalogueBackup() {
         created += Number(r.data?.created || 0);
         updatedCount += Number(r.data?.updated || 0);
         wiped += Number(r.data?.wiped || 0);
+        dupes += Number(r.data?.skipped_duplicates || 0);
+        failedCount += (r.data?.failed || []).length;
         skipped.push(...(r.data?.skipped || []));
         imgOk += Number(r.data?.images_imported || 0);
         imgFail += Number(r.data?.images_failed || 0);
@@ -150,10 +179,10 @@ export default function VendorCatalogueBackup() {
         setProgress(`Restoring ${Math.min(i + IMPORT_PAGE, parsed.products.length)} of ${parsed.products.length}…`);
       }
       const lines = [
-        `✅ Restored ${created} product${created === 1 ? "" : "s"} as hidden drafts.`,
+        created || !updatedCount ? `✅ Restored ${created} product${created === 1 ? "" : "s"} as hidden drafts.` : "",
         // Jun 2026 — restoring the same file twice updates the matching
         // product instead of creating a second copy of it.
-        updatedCount ? `🔁 Updated ${updatedCount} product${updatedCount === 1 ? "" : "s"} that were already in this shop.` : "",
+        updatedCount ? `🔁 Updated ${updatedCount} product${updatedCount === 1 ? " that was" : "s that were"} already in this shop.` : "",
         wiped ? `🗑 Removed ${wiped} existing product${wiped === 1 ? "" : "s"}.` : "",
         // Jun 2026 — photos are counted separately from products so a
         // silent image loss can't hide behind a green product count.
@@ -163,20 +192,22 @@ export default function VendorCatalogueBackup() {
             (imgDeferred ? ` · ${imgDeferred} still downloading in the background` : "")
           : "",
         ...imgReasons.map((r) => `   ⚠️ ${r}`),
+        dupes ? `♻️ ${dupes} duplicate${dupes === 1 ? "" : "s"} in the file skipped.` : "",
+        failedCount ? `❌ ${failedCount} record${failedCount === 1 ? "" : "s"} failed checks and ${failedCount === 1 ? "was" : "were"} not imported.` : "",
         skipped.length ? `⚠️ Skipped ${skipped.length}: ${skipped.slice(0, 3).join(", ")}${skipped.length > 3 ? "…" : ""}` : "",
         "Open Products to edit price / stock. An admin publishes them to the shop.",
       ].filter(Boolean);
       setResult(lines.join("\n"));
       setParsed(null);
     } catch (e) {
-      Alert.alert("Restore failed", formatApiError(e));
+      notify("Restore failed", formatApiError(e));
     } finally { setBusy(""); setProgress(""); }
   }, [parsed]);
 
   const confirmImport = useCallback((mode: "merge" | "replace") => {
     if (!parsed) return;
     if (mode === "merge") { runImport("merge"); return; }
-    Alert.alert(
+    notify(
       "Replace my catalogue?",
       "Every product currently in this shop will be deleted first, then the backup is restored. This can't be undone.",
       [
@@ -242,9 +273,30 @@ export default function VendorCatalogueBackup() {
 
           {parsed ? (
             <View style={styles.pickedBox} testID="catalogue-picked">
-              <Text style={styles.pickedTitle}>{parsed.products.length} products in this file</Text>
+              <Text style={styles.pickedTitle}>{parsed.products.length} product{parsed.products.length === 1 ? "" : "s"} in this file</Text>
               {parsed.vendorEmail ? <Text style={styles.pickedMeta}>From: {parsed.vendorEmail}</Text> : null}
               {parsed.exportedAt ? <Text style={styles.pickedMeta}>Taken: {new Date(parsed.exportedAt).toLocaleString()}</Text> : null}
+              {check ? (
+                <View style={styles.checkBox} testID="catalogue-check">
+                  <Text style={styles.pickedMeta}>
+                    Format version {check.version}{check.migrations.length ? ` · upgraded ${check.migrations.join(", ")}` : ""}
+                  </Text>
+                  <Text style={[styles.pickedMeta, { color: colors.success }]}>
+                    ✓ {check.valid} ready{check.willUpdate ? ` (${check.willUpdate} will update existing)` : ""}
+                  </Text>
+                  {check.warnings ? <Text style={styles.pickedMeta}>⚠️ {check.warnings} with notes (shown after restore)</Text> : null}
+                  {check.failed.length ? (
+                    <>
+                      <Text style={[styles.pickedMeta, { color: colors.error }]}>✕ {check.failed.length} will be skipped:</Text>
+                      {check.failed.slice(0, 5).map((f) => (
+                        <Text key={f.index} style={[styles.pickedMeta, { color: colors.error }]} numberOfLines={2}>
+                          #{f.index + 1} {f.name}: {f.errors.join("; ")}
+                        </Text>
+                      ))}
+                    </>
+                  ) : null}
+                </View>
+              ) : null}
               <View style={styles.modeRow}>
                 <TouchableOpacity
                   onPress={() => confirmImport("merge")}
@@ -289,13 +341,14 @@ export default function VendorCatalogueBackup() {
 }
 
 const styles = StyleSheet.create({
+  checkBox: { marginTop: 8, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, gap: 2 },
   safe: { flex: 1, backgroundColor: colors.background },
   header: {
     flexDirection: "row", alignItems: "center", gap: 6,
     paddingHorizontal: spacing.screen, paddingVertical: 12,
     borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface,
   },
-  iconBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   title: { fontSize: 17, fontWeight: "800", color: colors.textMain },
   card: {
     backgroundColor: colors.surface, borderRadius: radii.card, borderWidth: 1,

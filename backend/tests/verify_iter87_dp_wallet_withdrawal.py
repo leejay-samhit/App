@@ -21,7 +21,7 @@ from core.db import db  # noqa: E402
 BASE = os.environ.get("EXPO_BACKEND_URL", "http://localhost:8001").rstrip("/") + "/api"
 H = {"User-Agent": "curl/8.5.0"}
 
-ADMIN = ("support@slangcart.com", "3)Ywxtic")
+ADMIN = ("support@slangcart.com", os.environ.get("ADMIN_PASSWORD", ""))
 BUYER = ("testbuyer@test.com", "Test@1234")
 RIDER = ("rider_test@test.com", "Test@1234")
 RIDER_UID = "a0bf6822-59fa-4b18-bc53-381229a1f30c"
