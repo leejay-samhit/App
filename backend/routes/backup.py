@@ -458,6 +458,7 @@ NEVER_EXPORT = {
     "backup_restore_jobs",
     "backup_restore_chunks",
     "space_reclaim_jobs",
+    "push_tokens",            # raw FCM device tokens — phones re-register on next open
     "security_events",
     "shop_layout_analytics",
     "gsmarena_brand_cache",

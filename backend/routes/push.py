@@ -177,6 +177,76 @@ def token_fingerprint(token: str) -> str:
     return f"{digest}…{token[-6:]} ({len(token)} chars)"
 
 
+async def _store_token(body: RegisterPushBody) -> None:
+    from core.db import db
+    from core.utils import now_utc
+    if not body.device_token:
+        return
+    ts = now_utc().isoformat()
+    try:
+        # One owner per token: a phone that changes account moves with it.
+        await db.push_tokens.update_one(
+            {"token": body.device_token},
+            {"$set": {"user_id": body.user_id, "platform": body.platform, "status": "active",
+                      "fingerprint": token_fingerprint(body.device_token), "updated_at": ts,
+                      "invalid_reason": None},
+             "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": ts}},
+            upsert=True,
+        )
+    except Exception as e:                      # registration must never fail on this
+        logger.warning("push token store skipped: %s", type(e).__name__)
+
+
+async def _send_fcm(user_ids: List[str], payload_data: Dict[str, Any], channel: str,
+                    idempotency_key: Optional[str], entry: Dict[str, Any]) -> List[str]:
+    """Direct FCM HTTP v1 send to every active token of `user_ids`.
+    Returns the user ids that had at least one token (handled here); the rest
+    fall back to the relay. Invalid tokens are soft-disabled, never deleted."""
+    from core.db import db
+    from core.fcm import FCMError, get_client
+    from core.utils import now_utc
+
+    client = get_client()
+    if client is None:
+        return []
+    tokens = await db.push_tokens.find(
+        {"user_id": {"$in": user_ids}, "status": "active", "platform": "android"},
+        {"_id": 0, "token": 1, "user_id": 1, "fingerprint": 1},
+    ).to_list(500)
+    if not tokens:
+        return []
+    data = {k: v for k, v in payload_data.items() if k not in ("title", "message")}
+    data.update(title=payload_data.get("title"), message=payload_data.get("message"),
+                idempotency_key=idempotency_key or entry["id"], push_id=entry["id"])
+    sem = asyncio.Semaphore(10)
+    results: Dict[str, int] = {}
+    reasons: Dict[str, int] = {}
+
+    async def _one(t: Dict[str, Any]) -> None:
+        async with sem:
+            try:
+                await client.send(t["token"], str(payload_data.get("title") or ""),
+                                  str(payload_data.get("message") or ""), data, channel, CUSTOM_SOUND)
+                results["accepted"] = results.get("accepted", 0) + 1
+            except FCMError as e:
+                results["rejected"] = results.get("rejected", 0) + 1
+                reasons[e.reason] = reasons.get(e.reason, 0) + 1
+                if e.token_invalid:
+                    await db.push_tokens.update_one({"token": t["token"]}, {"$set": {
+                        "status": "invalid", "invalid_reason": e.reason,
+                        "invalid_at": now_utc().isoformat()}})
+            except Exception as e:
+                results["rejected"] = results.get("rejected", 0) + 1
+                reasons[type(e).__name__] = reasons.get(type(e).__name__, 0) + 1
+
+    await asyncio.gather(*(_one(t) for t in tokens))
+    entry["fcm"] = {"tokens": len(tokens), "accepted": results.get("accepted", 0),
+                    "rejected": results.get("rejected", 0), "reasons": reasons}
+    if reasons:
+        logger.warning("fcm send %s: %s accepted, rejected %s", entry["id"], results.get("accepted", 0), reasons)
+    return list({t["user_id"] for t in tokens})
+
+
 async def _record_device(body: RegisterPushBody, status: str, upstream: Dict[str, Any]) -> None:
     """Device registration evidence — one row per (user, device token).
 
@@ -238,6 +308,10 @@ async def register_push(
     """
     if body.user_id != user.get("id"):
         raise HTTPException(status_code=403, detail="user_id mismatch with JWT")
+
+    # Nov 2026 — direct FCM needs the raw token (the relay used to own it).
+    # Stored backend-only in push_tokens; never returned by any API or logged.
+    await _store_token(body)
 
     # Only the three fields the relay contract defines go upstream.
     relay_body = {
@@ -460,6 +534,28 @@ async def send_push(
                           "duplicate_of": recent.get("id")})
             await _log_send(entry)
             return "duplicate"
+
+    # ── Direct Firebase (Nov 2026) ───────────────────────────────────────
+    # Users with a stored token go straight to FCM HTTP v1; anyone else (a
+    # phone that hasn't re-opened the app since this shipped) still goes
+    # through the relay, so nobody loses notifications during the switch.
+    via_fcm = await _send_fcm(requested, payload_data, channel, idempotency_key, entry)
+    if via_fcm:
+        entry["transport"] = "fcm"
+        f = entry["fcm"]
+        entry.update({"stage": "accepted" if f["accepted"] else "rejected",
+                      "relay_stage": "fcm_accepted" if f["accepted"] else "fcm_rejected",
+                      "result": "sent" if f["accepted"] else "fcm_rejected"})
+        rest = [u for u in requested if u not in set(via_fcm)]
+        if not rest:
+            await _log_send(entry)
+            return entry["result"]
+        await _log_send(dict(entry))
+        entry = {**entry, "id": str(uuid.uuid4()), "transport": "relay", "fcm": None}
+        entry.pop("_id", None)
+        requested = rest
+        payload["recipients"] = rest
+        entry["sent_recipients"] = len(rest)
 
     entry["stage"] = "sent_to_relay"
     # ── Retry with exponential backoff (Jun-2027, BUG-002) ───────────────
@@ -849,3 +945,79 @@ async def push_receipt(
                 {"$set": {f"device_{body.stage}_at": ts, "device_stage": body.stage}},
             )
     return {"ok": True, "recorded": body.stage}
+
+
+# ── Direct Firebase health (Nov 2026) ─────────────────────────────────
+
+@router.get("/admin/push/fcm-health")
+async def fcm_health(_: Dict[str, Any] = Depends(require_admin_role("super_admin"))):
+    """Config + token + send evidence. FCM acceptance is NOT device delivery:
+    `device_confirmed` counts only receipts reported by the handsets."""
+    from core.db import db
+    from core.fcm import status as fcm_status
+    from core.utils import now_utc
+
+    since = (now_utc() - timedelta(hours=24)).isoformat()
+    by_status = {r["_id"] or "unknown": r["n"] async for r in db.push_tokens.aggregate(
+        [{"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
+    invalid_reasons = {r["_id"] or "unknown": r["n"] async for r in db.push_tokens.aggregate(
+        [{"$match": {"status": "invalid"}}, {"$group": {"_id": "$invalid_reason", "n": {"$sum": 1}}}])}
+    agg = await db.push_log.aggregate([
+        {"$match": {"created_at": {"$gte": since}, "transport": "fcm"}},
+        {"$group": {"_id": None, "attempts": {"$sum": 1}, "tokens": {"$sum": "$fcm.tokens"},
+                    "accepted": {"$sum": "$fcm.accepted"}, "rejected": {"$sum": "$fcm.rejected"}}},
+    ]).to_list(1)
+    reasons: Dict[str, int] = {}
+    async for r in db.push_log.find({"created_at": {"$gte": since}, "fcm.reasons": {"$ne": {}}, "transport": "fcm"},
+                                    {"_id": 0, "fcm.reasons": 1}).limit(500):
+        for k, v in ((r.get("fcm") or {}).get("reasons") or {}).items():
+            reasons[k] = reasons.get(k, 0) + v
+    last = await db.push_log.find_one({}, {"_id": 0, "created_at": 1, "transport": 1, "stage": 1, "result": 1},
+                                      sort=[("created_at", -1)])
+    receipts = {r["_id"]: r["n"] async for r in db.push_receipts.aggregate([
+        {"$match": {"at": {"$gte": since}}}, {"$group": {"_id": "$stage", "n": {"$sum": 1}}}])}
+    return {
+        "config": fcm_status(),
+        "devices": {"registered_users": len(await db.push_tokens.distinct("user_id", {"status": "active"})),
+                    "tokens_by_status": by_status, "invalid_reasons": invalid_reasons},
+        "last_24h": {**((agg[0] if agg else {}) or {}), "failure_reasons": reasons, "device_confirmed": receipts},
+        "last_attempt": last,
+        "note": "FCM 'accepted' means Firebase took the message; only device_confirmed proves a phone got it.",
+    }
+
+
+class FCMValidateBody(BaseModel):
+    target_email: Optional[str] = Field(default=None, max_length=200)
+
+
+@router.post("/admin/push/fcm-validate")
+async def fcm_validate(body: FCMValidateBody, admin: Dict[str, Any] = Depends(require_admin_role("super_admin"))):
+    """Checks credentials + API without delivering anything (validate_only).
+    With no stored token a dummy token is used: INVALID_ARGUMENT then proves
+    auth, project and API are fine; PERMISSION_DENIED / 403 means they aren't."""
+    from core.db import db
+    from core.fcm import FCMError, get_client, status as fcm_status
+
+    client = get_client()
+    if client is None:
+        return {"ok": False, "stage": "config", **fcm_status()}
+    uid = admin["id"]
+    if body.target_email:
+        u = await db.users.find_one({"email": body.target_email.strip().lower()}, {"_id": 0, "id": 1})
+        if not u:
+            raise HTTPException(status_code=404, detail="No user with that email")
+        uid = u["id"]
+    t = await db.push_tokens.find_one({"user_id": uid, "status": "active"}, {"_id": 0, "token": 1, "fingerprint": 1})
+    token = t["token"] if t else "validation-dummy-token"
+    try:
+        await client.send(token, "validation", "validation", {}, CHANNEL_ORDERS, CUSTOM_SOUND, validate_only=True)
+        return {"ok": True, "stage": "token_valid", "auth": "ok", "api_enabled": True,
+                "token": t["fingerprint"] if t else None, "project_id": client.project_id}
+    except FCMError as e:
+        auth_ok = e.status in (400, 404) and e.status_name not in ("PERMISSION_DENIED", "UNAUTHENTICATED")
+        return {"ok": auth_ok and not t, "stage": "dummy_token" if not t else "token_rejected",
+                "auth": "ok" if auth_ok else "failed", "api_enabled": auth_ok,
+                "fcm_error": e.reason, "detail": e.message, "project_id": client.project_id,
+                "token": t["fingerprint"] if t else None}
+    except Exception as e:
+        return {"ok": False, "stage": "auth", "auth": "failed", "error": type(e).__name__}

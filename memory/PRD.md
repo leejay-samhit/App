@@ -3279,3 +3279,6 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - Prod: 1,268 snapshots + GBs of backup chunks, job_id/snapshot_id indexes never built -> scans/timeouts/CPU 100%. Added POST /admin/backups/free-storage (Danger PIN: drops db_snapshot_chunks + backup_file_chunks, clears db_snapshots/backup_file_jobs, rebuilds indexes). Cleanups now background batched (core/space_reclaim.py, GET /admin/space-reclaim/{id}). Chunk docs use deterministic _id. Snapshot retention really deletes (auto 6). Photo parts 200 MB raw.
 
 - Nov 2026: scheduler retention/housekeeping are soft (archived/expired); hard deletes only via admin buttons. .gitignore no longer ignores .env.
+
+## Nov 2026 — Direct FCM HTTP v1
+- core/fcm.py (google-auth + httpx, project guard FIREBASE_EXPECTED_PROJECT_ID=slangcart). routes/push.py: register-push stores raw token in push_tokens (backend-only, excluded from backups); send_push sends direct FCM for users with tokens, relay fallback for others; invalid tokens soft-disabled. GET /api/admin/push/fcm-health, POST /api/admin/push/fcm-validate. Tests iter137. Secret currently project slangcart-8eb8f -> direct sending disabled until matching key. NOT deployed.

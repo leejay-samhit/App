@@ -83,7 +83,7 @@ class TestPushTestEndpoint:
                f"expected relay to say 'invalid X-Push-Key': {b['relay_response']}"
         assert b["stage"] == "rejected"
         # Channel routing goes to orders_v2 (no chat category)
-        assert b["channel_id"] == "orders_v2", f"channel {b['channel_id']}"
+        assert b["channel_id"] == "orders_v3", f"channel {b['channel_id']}"
         # Hint must be present
         assert b["hint"], "hint required"
         assert "devices" in b and isinstance(b["devices"], list)
@@ -118,9 +118,10 @@ class TestDiagnostics:
         assert b["key_configured"] is False
         assert b["verdict"] == "relay_key_missing", f"verdict={b['verdict']}"
         assert b["relay_base_url"].startswith("http")
-        assert b["channels"]["orders"] == "orders_v2"
-        assert b["channels"]["chat"] == "chat_v2"
-        assert b["channels"]["legacy_remap"] == {"chat": "chat_v2", "default": "orders_v2"}
+        assert b["channels"]["orders"] == "orders_v3"
+        assert b["channels"]["chat"] == "chat_v3"
+        assert b["channels"]["legacy_remap"] == {"chat": "chat_v3", "chat_v2": "chat_v3",
+                                                 "default": "orders_v3", "orders_v2": "orders_v3"}
         assert "totals" in b and "by_stage" in b["totals"] and "by_result" in b["totals"]
         assert "devices" in b and "total" in b["devices"] and "by_status" in b["devices"] and "rows" in b["devices"]
         assert "relay_probe" in b

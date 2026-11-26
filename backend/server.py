@@ -8224,6 +8224,8 @@ async def on_startup():
             await db.push_log.create_index("stage")
             await db.push_devices.create_index([("user_id", 1), ("token_fingerprint", 1)])
             await db.push_devices.create_index("last_seen_at")
+            await db.push_tokens.create_index("token", unique=True)
+            await db.push_tokens.create_index([("user_id", 1), ("status", 1)])
         except Exception as _pl_err:
             logger.warning(f"push diagnostics index setup: {str(_pl_err)[:160]}")
     except Exception as _idx_err:
