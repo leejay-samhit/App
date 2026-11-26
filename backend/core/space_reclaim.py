@@ -20,12 +20,36 @@ BATCH = 8          # chunk docs (~4–6 MB each) per delete
 PAUSE = 0.25       # seconds between batches — keeps the cluster responsive
 
 
+#: The lookup index each chunk collection needs. Without it every filtered
+#: read is a full scan of gigabytes (production, before Free backup storage).
+_INDEX = {"backup_file_chunks": "ix_filechunk_lookup", "db_snapshot_chunks": "ix_snapchunk_lookup",
+          "backup_restore_chunks": "ix_restorechunk_lookup"}
+
+
+class NotIndexed(Exception):
+    pass
+
+
+async def indexed(coll_name: str) -> bool:
+    want = _INDEX.get(coll_name)
+    if not want:
+        return True
+    try:
+        return want in await db[coll_name].index_information()
+    except Exception:
+        return False
+
+
 async def delete_by_seq(coll_name: str, base: Dict[str, Any]) -> int:
-    """Delete every doc matching `base` in small `seq` ranges (index-covered)."""
+    """Delete every doc matching `base` in small `seq` ranges (index-covered).
+    Refuses to run on an unindexed chunk collection instead of scanning it."""
+    if not await indexed(coll_name):
+        raise NotIndexed(f"{coll_name} has no lookup index yet — use Admin → Data backups → "
+                         "Free backup storage once")
     coll = db[coll_name]
     removed = 0
     while True:
-        first = await coll.find(base, {"_id": 0, "seq": 1}).sort("seq", 1).limit(1).to_list(1)
+        first = await coll.find(base, {"_id": 0, "seq": 1}).sort("seq", 1).limit(1).max_time_ms(20000).to_list(1)
         if not first:
             return removed
         lo = first[0].get("seq")
@@ -58,8 +82,12 @@ async def start(kind: str, targets: List[Tuple[str, Dict[str, Any]]], meta: Opti
                     "targets_done": i + 1, "removed": removed, "updated_at": now_utc().isoformat()}})
             await db.space_reclaim_jobs.update_one({"id": rid}, {"$set": {
                 "status": "done", "removed": removed, "finished_at": now_utc().isoformat()}})
+        except NotIndexed as e:
+            log.warning("space reclaim %s skipped: %s", rid, e)
+            await db.space_reclaim_jobs.update_one({"id": rid}, {"$set": {
+                "status": "needs_free_storage", "removed": removed, "error": str(e), "finished_at": now_utc().isoformat()}})
         except Exception as e:
-            log.exception("space reclaim %s failed", rid)
+            log.warning("space reclaim %s failed: %s", rid, str(e)[:300])
             await db.space_reclaim_jobs.update_one({"id": rid}, {"$set": {
                 "status": "failed", "removed": removed, "error": str(e)[:300], "finished_at": now_utc().isoformat()}})
     asyncio.create_task(_run())

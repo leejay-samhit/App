@@ -7653,18 +7653,15 @@ async def _take_snapshot(kind: str = "auto", note: Optional[str] = None,
     }
     await db.db_snapshots.insert_one(doc.copy())
 
-    # Retention (Nov 2026, owner's choice): keep the newest
-    # BACKUP_AUTO_RETENTION automatic snapshots and BACKUP_RETENTION overall;
-    # older ones are removed and their chunks freed in small background
-    # batches. The old "flag as archived" approach never freed a byte and let
-    # production pile up 1,268 snapshots until every query on them timed out.
-    from core import space_reclaim
+    # Retention (Nov 2026, owner's choice: newest 6 automatic). Automatic
+    # work never hard-deletes: older snapshots are soft-retired (`archived`)
+    # and hidden from the list; their space is freed only when an admin taps
+    # "Clean up old snapshots" / "Free backup storage".
     for kinds, keep in ((["auto"], BACKUP_AUTO_RETENTION), (None, BACKUP_RETENTION)):
-        q = {"kind": {"$in": kinds}} if kinds else {}
-        extras = await db.db_snapshots.find(q, {"_id": 0, "id": 1, "counts": 1}).sort("created_at", -1).skip(keep).to_list(1000)
+        q = {"archived": {"$ne": True}, **({"kind": {"$in": kinds}} if kinds else {})}
+        extras = await db.db_snapshots.find(q, {"_id": 0, "id": 1}).sort("created_at", -1).skip(keep).to_list(2000)
         if extras:
-            await db.db_snapshots.delete_many({"id": {"$in": [e["id"] for e in extras]}})
-            await space_reclaim.start("snapshot_retention", _snapshot_chunk_targets(extras))
+            await db.db_snapshots.update_many({"id": {"$in": [e["id"] for e in extras]}}, {"$set": {"archived": True}})
     doc.pop("_id", None)
     return {"id": snap_id, "counts": counts, "created_at": doc["created_at"], "skipped": skipped}
 
@@ -7773,7 +7770,13 @@ async def _backup_scheduler():
     await asyncio.sleep(30)
     while True:
         try:
-            await _take_snapshot(kind="auto", note="Automatic snapshot")
+            from core.space_reclaim import indexed as _chunks_indexed
+            if await _chunks_indexed("db_snapshot_chunks"):
+                await _take_snapshot(kind="auto", note="Automatic snapshot")
+            else:
+                # Copying the DB into an unindexed, multi-GB chunk store is what
+                # pinned production CPU — paused until Free backup storage runs.
+                logging.warning("Auto-backup paused: snapshot storage needs 'Free backup storage' once")
         except Exception as e:
             logging.warning(f"Auto-backup failed: {e}")
         try:
@@ -7782,15 +7785,14 @@ async def _backup_scheduler():
             # so they can't accumulate and fill the disk.
             cutoff = (now_utc() - timedelta(hours=24)).isoformat()
             old = await db.backup_file_jobs.find(
-                {"created_at": {"$lt": cutoff}}, {"_id": 0, "id": 1},
+                {"created_at": {"$lt": cutoff}, "expired": {"$ne": True}}, {"_id": 0, "id": 1},
             ).to_list(100)
-            from core.space_reclaim import delete_by_seq
             if old:
-                ids = [o["id"] for o in old]
-                await db.backup_file_jobs.delete_many({"id": {"$in": ids}})
-                # The bytes are pure cache — freed a few chunks at a time.
-                for jid in ids:
-                    await delete_by_seq("backup_file_chunks", {"job_id": jid})
+                # Soft expiry — the background loop never deletes; download
+                # endpoints skip expired jobs and the admin "Clear prepared
+                # backup files" button frees the bytes.
+                await db.backup_file_jobs.update_many(
+                    {"id": {"$in": [o["id"] for o in old]}}, {"$set": {"expired": True}})
         except Exception as e:
             logging.warning(f"backup housekeeping failed: {e}")
         await asyncio.sleep(BACKUP_INTERVAL_SECONDS)
@@ -7966,7 +7968,7 @@ async def admin_resolve_ledger_alert(
 async def admin_list_backups(_: Dict[str, Any] = Depends(require_admin_not_finance)):
     """List snapshots — newest first, without the heavy `data` payload."""
     items = await db.db_snapshots.find(
-        {}, {"_id": 0, "data": 0}
+        {"archived": {"$ne": True}}, {"_id": 0, "data": 0}
     ).sort("created_at", -1).to_list(BACKUP_RETENTION + 5)
     return {
         "backups": items,
@@ -8131,12 +8133,15 @@ async def admin_purge_old_backups(
     background in small batches (progress: GET /admin/space-reclaim/{id}).
     """
     from core import space_reclaim
+    if not await space_reclaim.indexed("db_snapshot_chunks"):
+        raise HTTPException(status_code=409, detail="Snapshot storage needs a one-time reset first: "
+                            "tap Free backup storage below.")
     running = await space_reclaim.active("snapshots")
     if running:
         return {"ok": True, "started": True, "reclaim_id": running["id"], "already_running": True,
                 "snapshots_removed": 0}
     keep = max(1, min(int(keep or 10), 100))
-    survivors = await db.db_snapshots.find({}, {"_id": 0, "id": 1}).sort("created_at", -1).limit(keep).to_list(keep)
+    survivors = await db.db_snapshots.find({"archived": {"$ne": True}}, {"_id": 0, "id": 1}).sort("created_at", -1).limit(keep).to_list(keep)
     keep_ids = [s["id"] for s in survivors]
     stale = await db.db_snapshots.find({"id": {"$nin": keep_ids}}, {"_id": 0, "id": 1, "counts": 1}).to_list(5000)
     if stale:

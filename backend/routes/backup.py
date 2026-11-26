@@ -877,7 +877,11 @@ _PROGRESS_EVERY_SECONDS = 2.0
 async def _drop_job_chunks(job_id: str) -> int:
     # Small seq ranges — one delete over a multi-GB file timed out on Atlas.
     from core.space_reclaim import delete_by_seq
-    return await delete_by_seq("backup_file_chunks", {"job_id": job_id})
+    try:
+        return await delete_by_seq("backup_file_chunks", {"job_id": job_id})
+    except Exception as e:                 # background cleanup must never crash a task
+        log.warning("freeing chunks of %s skipped: %s", job_id, str(e)[:200])
+        return 0
 
 
 async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: Dict[str, Any], password: str) -> None:
@@ -1291,6 +1295,9 @@ async def purge_backup_file_cache(
     # Nov 2026 — the bytes (gigabytes on production) are freed in the
     # background in small batches; deleting them inline returned a 500.
     from core import space_reclaim
+    if not await space_reclaim.indexed("backup_file_chunks"):
+        raise HTTPException(status_code=409, detail="Backup storage needs a one-time reset first: "
+                            "Admin → Data backups → Snapshots → Free backup storage.")
     running = await space_reclaim.active("backup_files")
     if running:
         return {"ok": True, "started": True, "reclaim_id": running["id"], "already_running": True}

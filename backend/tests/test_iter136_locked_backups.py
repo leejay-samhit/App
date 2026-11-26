@@ -215,7 +215,13 @@ def test_free_storage_empties_backup_copies_only():
                                         for i in range(8)])
     r = requests.post(f"{API}/admin/backups", headers=S["h"], json={"note": "retention test"}, timeout=180)
     assert r.status_code == 200, r.text
-    assert MDB.db_snapshots.count_documents({"kind": "auto"}) == 6
+    # automatic work only soft-retires; the admin clean-up frees the space
+    assert MDB.db_snapshots.count_documents({"kind": "auto", "archived": {"$ne": True}}) == 6
+    assert MDB.db_snapshots.find_one({"id": f"auto-{RUN}-0"})["archived"] is True
+    listed = requests.get(f"{API}/admin/backups", headers=S["h"], timeout=30).json()["backups"]
+    assert f"auto-{RUN}-0" not in {b["id"] for b in listed}
+    r = requests.post(f"{API}/admin/backups/purge-old?keep=10", headers=S["h"], json={}, timeout=60)
+    assert r.status_code == 200, r.text
     for _ in range(30):
         if MDB.db_snapshot_chunks.count_documents({"snapshot_id": {"$in": [f"auto-{RUN}-0", f"auto-{RUN}-1"]}}) == 0:
             break
