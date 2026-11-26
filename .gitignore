@@ -92,3 +92,6 @@ frontend/credentials.json
 
 # Metro bundler cache (build artefact, never source)
 frontend/.metro-cache/
+.env
+.env.*
+*.env
