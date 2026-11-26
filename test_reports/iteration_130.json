@@ -1,0 +1,45 @@
+{
+  "summary": "Frontend test of JSON Verification Gateway (vendor /vendor/json-import, /vendor/catalogue-backup entry card, admin More row → /admin/json-gateway) on a 375x667 viewport. CRITICAL bug found and FIXED: GET /api/vendor/me/catalogue/jobs always returned 500 (Mongo 'Path collision at approvals' — projection mixed approvals.password:0 with approvals:0), so the vendor 'MY IMPORTS' list always showed 'No imports yet' and no job could be opened from the UI. After the fix every requested flow passed: list, detail (status/format/score/risk/counts/admin note), merge confirm, replace confirm (2-admin), cancel, admin filter chips, findings/history, wrong-password error, right-password approval, same-admin second approval blocked, second admin approval, request correction (note required), rollback. A few minor UX issues remain.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/vendor/me/catalogue/jobs", "issue": "FIXED by T1. The projection {**PUBLIC ('approvals.password':0), 'approvals':0} raises OperationFailure 31250 'Path collision at approvals', so it returned 500 on every call. The vendor screen swallowed the error and showed 'No imports yet'. tests/test_iter138 never calls this endpoint, which is why it passed 11/11.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/admin/catalogue/jobs/{id}/decision (reject/request_correction)", "issue": "update_one has no status guard (approve has one). A vendor confirm racing with an admin reject can flip a queued/processing job to rejected. Add {'status': job['status']} to the filter."},
+      {"endpoint": "GET /api/vendor/me/catalogue/jobs", "issue": "Returns internal fields to vendors (lease_owner, lease_until, change_set_hash, uploader_role). Consider an explicit whitelist."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/json-gateway detail", "issue": "'Request correction' and 'Reject' are shown for every status, including completed, rejected, rolled_back and cancelled. Tapping them only returns a 409 'Import is completed'. Show them only for actionable statuses.", "testID": "gw-correction, gw-reject", "priority": "medium"},
+      {"component": "admin/json-gateway filters", "issue": "FILTERS has no chip for pending_vendor_confirmation, correction_requested, validation_failed, rolled_back, cancelled or queued. Once a job is approved, rolled back or sent back for correction, the admin can't see it in the UI any more. Add these chips or an 'All' chip.", "testID": "gw-filter-*", "priority": "medium"},
+      {"component": "vendor/json-import load()", "issue": "List load errors are swallowed (catch {}). This is what made the 500 look like 'No imports yet'. Show an error or retry state.", "testID": "jsonimp-*", "priority": "medium"},
+      {"component": "admin rollback / vendor cancel", "issue": "Both destructive actions run on a single tap with no confirmation dialog. Wrap them in notify(...) with Cancel/Confirm, as the vendor confirm already does.", "testID": "gw-rollback, jsonimp-cancel", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "admin/json-gateway", "issues": ["FINDINGS header shows with an empty body when there are no findings. Add 'No findings'.", "Small files show '0.0 MB' / '0.00 MB'. Show KB for files under 1 MB.", "The JSON gateway row sits under the 'DANGER ZONE' header next to Reset centre, which is a questionable grouping."]},
+      {"screen": "vendor/json-import", "issues": ["router.back() does nothing when the screen is opened directly with no back history. Add a canGoBack() fallback to /vendor/catalogue-backup."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_seed_iter139_gateway.py", "/app/backend/tests/test_iter138_json_gateway.py"],
+  "action_items": [
+    "Keep T1's projection fix in routes/catalogue_jobs.py vendor_list and add a regression test for GET /api/vendor/me/catalogue/jobs to test_iter138.",
+    "Admin gateway: hide Reject/Request correction for terminal or processing statuses, and add filter chips for pending_vendor_confirmation, correction_requested, validation_failed, rolled_back, cancelled (or an 'All' chip).",
+    "Vendor json-import: surface list-load errors instead of silently showing 'No imports yet'.",
+    "Add confirmation dialogs to rollback (gw-rollback) and vendor cancel (jsonimp-cancel).",
+    "Add a status guard to the reject/request_correction update_one."
+  ],
+  "critical_code_review_comments": [
+    "reject/request_correction need no password re-auth, but approve and rollback do. Probably intended, but worth confirming.",
+    "The vendor 3-concurrent-imports limit is enforced at create time. Rejected jobs free a slot once the scan finishes."
+  ],
+  "updated_files": ["/app/backend/routes/catalogue_jobs.py (vendor_list projection)", "/app/backend/tests/ui_seed_iter139_gateway.py (new UI seed/cleanup helper)"],
+  "success_rate": {"backend": "N/A (frontend only; 1 blocking endpoint bug fixed)", "frontend": "100% of requested flows after fix (0% for vendor list/detail before fix)"},
+  "seed_data_creation": "Created through the backend API: 1 TEST vendor, 2 TEST admins (t138-<run>-uiv/uia/uia2) and 5 jobs. All of these were deleted afterwards by id, along with their jobs, chunks, versions, products and 43 notifications linked to those job ids. The hash-chained audit rows (json.*) were left in place on purpose so the tamper-evident chain stays intact.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Auth for web UI: put a JWT from core.security.create_access_token into localStorage 'auth_token' (web uses AsyncStorage), then reload. Seed with 'python backend/tests/ui_seed_iter139_gateway.py seed' (writes /tmp/ui139_seed.json) and remove with '... cleanup'. notify() uses window.alert/confirm on web, so accept the dialogs in Playwright.",
+  "rca_of_issue": "MongoDB rejects projections that name both a parent path and its child (approvals and approvals.password). vendor_list spread PUBLIC (which holds approvals.password:0) and also added approvals:0. Fix: use {'_id':0,'findings':0,'record_errors':0,'history':0,'approvals':0}. Verified: the endpoint now returns 200 through the public URL and the UI list renders."
+}

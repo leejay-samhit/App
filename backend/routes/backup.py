@@ -259,6 +259,10 @@ async def vendor_import_catalogue(
     no catalogue_id (very old files) fall back to the shop's product NAME.
     Ownership always comes from the caller, never from the file.
     """
+    # Nov 2026 — direct imports bypassed review; every vendor import now goes
+    # through the verification gateway (routes/catalogue_jobs.py).
+    raise HTTPException(status_code=410, detail="Imports now need admin approval: use Catalogue import "
+                        "(update the app if you don't see it).")
     version = _file_version(payload)
     products = _check_chunk(payload.get("products") or [])
     mode = (payload.get("mode") or "merge").lower()
@@ -458,7 +462,9 @@ NEVER_EXPORT = {
     "backup_restore_jobs",
     "backup_restore_chunks",
     "space_reclaim_jobs",
-    "push_tokens",            # raw FCM device tokens — phones re-register on next open
+    "push_tokens",
+    "catalogue_upload_chunks",   # raw vendor uploads (quarantine)
+    "catalogue_staging",         # temporary Replace staging            # raw FCM device tokens — phones re-register on next open
     "security_events",
     "shop_layout_analytics",
     "gsmarena_brand_cache",

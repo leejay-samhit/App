@@ -3282,3 +3282,6 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 
 ## Nov 2026 — Direct FCM HTTP v1
 - core/fcm.py (google-auth + httpx, project guard FIREBASE_EXPECTED_PROJECT_ID=slangcart). routes/push.py: register-push stores raw token in push_tokens (backend-only, excluded from backups); send_push sends direct FCM for users with tokens, relay fallback for others; invalid tokens soft-disabled. GET /api/admin/push/fcm-health, POST /api/admin/push/fcm-validate. Tests iter137. Secret currently project slangcart-8eb8f -> direct sending disabled until matching key. NOT deployed.
+
+## Nov 2026 — Vendor JSON Engine 2.0 (round 1)
+- core/json_formats.py, core/json_scan.py, routes/catalogue_jobs.py (gateway + durable worker started in server._background_init). UI: app/vendor/json-import.tsx, app/admin/json-gateway.tsx. Old /vendor/me/catalogue/import returns 410. Report memory/JSON_ENGINE_REPORT_2026-11.md. NOT deployed. Next round: backup dual-control, roles, MFA, malware scan, scorecard.

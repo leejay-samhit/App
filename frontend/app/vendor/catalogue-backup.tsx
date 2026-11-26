@@ -250,8 +250,20 @@ export default function VendorCatalogueBackup() {
           </TouchableOpacity>
         </View>
 
+        {/* Nov 2026 — imports now go through the verification gateway */}
+        <TouchableOpacity onPress={() => router.push("/vendor/json-import" as any)} style={styles.card} testID="catalogue-open-gateway">
+          <View style={styles.cardHead}>
+            <Feather name="shield" size={18} color={colors.primary} />
+            <Text style={styles.cardTitle}>Import a catalogue file</Text>
+          </View>
+          <Text style={styles.cardBody}>
+            Upload once — the server checks the file, an admin approves it and you confirm.
+            It keeps running even if you close the app.
+          </Text>
+        </TouchableOpacity>
+
         {/* Restore */}
-        <View style={styles.card}>
+        <View style={[styles.card, { display: "none" }]}>
           <View style={styles.cardHead}>
             <Feather name="upload-cloud" size={18} color={colors.primary} />
             <Text style={styles.cardTitle}>Restore into this shop</Text>

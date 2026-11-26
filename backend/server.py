@@ -8259,6 +8259,9 @@ async def _background_init():
     Wrapped in a broad try/except so a single failed step never kills the
     whole init sequence — each step has its own try/except inside.
     """
+    # Nov 2026 — durable vendor catalogue import worker (routes/catalogue_jobs.py)
+    from routes.catalogue_jobs import worker_loop as _catalogue_worker
+    asyncio.create_task(_catalogue_worker())
     try:
         # ---- Non-critical user index (sponsor lookups) ----
         try:
@@ -11679,6 +11682,8 @@ app.include_router(broadcast_router.router, prefix="/api")
 app.include_router(maintenance_router.router, prefix="/api")
 app.include_router(chat_settings_router.router, prefix="/api")
 app.include_router(backup_router.router, prefix="/api")
+from routes import catalogue_jobs as catalogue_jobs_router  # noqa: E402
+app.include_router(catalogue_jobs_router.router, prefix="/api")
 app.include_router(delivery_router.router, prefix="/api")
 app.include_router(admin_passwords_router.router, prefix="/api")
 app.include_router(login_history_router.router, prefix="/api")

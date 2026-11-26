@@ -384,7 +384,7 @@ ADMIN_AREAS: Dict[str, Any] = {
     # An entry may be prefixed with a method ("GET /admin/products") to grant
     # read-only access to a neighbouring area a screen needs to function.
     "products_manager": [
-        "/admin/products", "/admin/product", "/admin/bulk-products", "/admin/categories",
+        "/admin/products", "/admin/product", "/admin/catalogue", "/admin/bulk-products", "/admin/categories",
         "/admin/shop-categories", "/admin/brands", "/admin/ai-tools", "/admin/master-products",
         # The product list's "Filter by vendor" picker reads the vendor
         # roster — read-only, so no vendor can be approved or edited here.

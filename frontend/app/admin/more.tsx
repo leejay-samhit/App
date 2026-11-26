@@ -161,6 +161,18 @@ export default function More() {
                 wipe — the owner's rule: nothing is destroyed without a
                 restorable file in hand. */}
             <TouchableOpacity
+              onPress={() => router.push("/admin/json-gateway" as any)}
+              style={[styles.dangerRow, { borderColor: colors.primary, borderWidth: 1 }]}
+              testID="more-json-gateway"
+            >
+              <View style={[styles.dangerIcon, { backgroundColor: colors.primary }]}><Feather name="shield" size={16} color="#fff" /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.dangerText, { color: colors.textMain }]}>Security centre · JSON gateway</Text>
+                <Text style={styles.dangerHint}>Review, approve or reject vendor catalogue imports.</Text>
+              </View>
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+            <TouchableOpacity
               onPress={() => router.push("/admin/reset-center" as any)}
               style={[styles.dangerRow, { backgroundColor: "#FFE6E6", borderColor: "#B3261E", borderWidth: 2 }]}
               testID="more-reset-center"
