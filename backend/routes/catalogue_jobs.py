@@ -32,10 +32,13 @@ from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException
-from pymongo import InsertOne, ReturnDocument, UpdateOne
+from pymongo import DeleteOne, ReturnDocument, UpdateOne
+from pymongo.errors import BulkWriteError
 
 from core import json_formats as jf
 from core import json_scan as js
+from core import moderation as mod
+from core import supplier_formats as sf
 from core.db import db
 from core.security import require_admin_role, verify_password
 from core.utils import now_utc
@@ -151,6 +154,16 @@ async def complete_upload(job_id: str, vendor: Dict[str, Any] = Depends(require_
     async for ch in db.catalogue_upload_chunks.find({"job_id": job_id}).sort("seq", 1):
         digest.update(ch["data"])
     sha = digest.hexdigest()
+    first = await db.catalogue_upload_chunks.find_one({"job_id": job_id, "seq": 0}, {"_id": 0, "data": 1})
+    try:
+        ftype = sf.sniff(bytes(first["data"][:4096]), job["size"])
+    except sf.SupplierFileError as e:
+        await db.catalogue_import_jobs.update_one({"id": job_id}, {"$set": {
+            "status": "validation_failed", "sha256": sha, "structure_score": 0, "updated_at": _now(),
+            "findings": [js.finding("critical", e.code, e.message)], "risk": js.summarise([js.finding("critical", e.code, e.message)])}})
+        await _event({**job, "sha256": sha}, "verified", None, {"status": "validation_failed", "reason": e.code})
+        raise HTTPException(status_code=400, detail=e.message)
+    await db.catalogue_import_jobs.update_one({"id": job_id}, {"$set": {"file_type": ftype}})
     dup = await db.catalogue_import_jobs.find_one({"vendor_id": vendor["id"], "sha256": sha, "id": {"$ne": job_id},
                                                    "status": {"$nin": ["validation_failed", "rejected", "cancelled", "failed"]}},
                                                   {"_id": 0, "id": 1, "status": 1})
@@ -166,7 +179,7 @@ async def complete_upload(job_id: str, vendor: Dict[str, Any] = Depends(require_
 
 async def _materialise(job: Dict[str, Any]) -> str:
     """Write the immutable uploaded bytes to a temp file and re-verify SHA-256."""
-    fd, path = tempfile.mkstemp(prefix=f"slc-import-{job['id'][:8]}-", suffix=".json")
+    fd, path = tempfile.mkstemp(prefix=f"slc-import-{job['id'][:8]}-", suffix="." + (job.get("file_type") or "json"))
     digest = hashlib.sha256()
     with os.fdopen(fd, "wb") as f:
         async for ch in db.catalogue_upload_chunks.find({"job_id": job["id"]}).sort("seq", 1):
@@ -174,7 +187,19 @@ async def _materialise(job: Dict[str, Any]) -> str:
     if digest.hexdigest() != job.get("sha256"):
         os.remove(path)
         raise RuntimeError("stored file no longer matches its checksum")
-    return path
+    ftype = job.get("file_type") or "json"
+    if ftype == "json":
+        return path
+    fd2, out = tempfile.mkstemp(prefix=f"slc-import-{job['id'][:8]}-rows-", suffix=".json")
+    os.close(fd2)
+    try:
+        await asyncio.to_thread(sf.to_json_array, path, ftype, out)
+    except Exception:
+        os.remove(out)
+        raise
+    finally:
+        os.remove(path)
+    return out
 
 
 def _items(path: str, fmt: Dict[str, Any]):
@@ -194,8 +219,9 @@ async def _verify(job: Dict[str, Any]) -> None:
     import ijson
     t0 = time.monotonic()
     timings: Dict[str, float] = {}
-    path = await _materialise(job)
+    path = None
     try:
+        path = await _materialise(job)
         with open(path, "rb") as f:
             try:
                 scan = await asyncio.to_thread(lambda: js.structure_scan(ijson.parse(f)))
@@ -207,27 +233,8 @@ async def _verify(job: Dict[str, Any]) -> None:
         findings = list(scan["findings"])
         fmt = None
         if parse_ok and not any(x["severity"] == "critical" for x in findings):
-            fh, it = _items(path, {"items_path": None if scan["is_array"] else "products"})
-            sample = []
             try:
-                for rec in it:
-                    sample.append(rec)
-                    if len(sample) >= 20:
-                        break
-            except Exception:
-                pass
-            fh.close()
-            if not scan["is_array"]:                                   # supplier files may use another items path
-                fmts = await jf.registry()
-                for f_ in fmts:
-                    p = f_.get("items_path")
-                    if p and p != "products" and p in scan["header"]["_keys"]:
-                        fh, it = _items(path, f_)
-                        sample = [r for _, r in zip(range(20), it)]
-                        fh.close()
-                        break
-            try:
-                fmt = await jf.detect(scan["header"], scan["is_array"], sample)
+                fmt = await _detect(path, scan, job.get("file_type") or "json", job["vendor_id"])
             except jf.FormatError as e:
                 findings.append(js.finding("critical", e.code, e.message))
         timings["format_detection_s"] = round(time.monotonic() - t0 - sum(timings.values()), 2)
@@ -269,7 +276,8 @@ async def _verify(job: Dict[str, Any]) -> None:
                     if res["errors"]:
                         counts["rejected"] += 1
                         if len(errors) < 200:
-                            errors.append({"index": idx, "name": str((rec or {}).get("name") if isinstance(rec, dict) else "")[:80],
+                            errors.append({"index": idx, "name": str((res.get("internal") or {}).get("name")
+                                                                     or (rec.get("name") if isinstance(rec, dict) else "") or "")[:80],
                                            "errors": res["errors"][:3]})
                         continue
                     counts["valid"] += 1
@@ -296,9 +304,18 @@ async def _verify(job: Dict[str, Any]) -> None:
         status = {100: "pending_admin_review", 70: "validation_failed", 50: "quarantined", 25: "rejected", 0: "rejected"}[score]
         if score == 100 and risk["counts"]["high"]:
             status = "quarantined"
+        partial = False
+        if (score == 70 and fmt and fmt.get("kind") == "supplier_v2" and counts["valid"]
+                and counts["rejected"] * 2 <= counts["total"]):
+            # Supplier files: bad rows are rejected individually and listed in the
+            # import report; the admin must acknowledge them with a review note.
+            findings.append(js.finding("medium", "rows_rejected",
+                                       f"{counts['rejected']} of {counts['total']} rows fail validation — they are rejected and listed in the report"))
+            risk = js.summarise(findings)
+            status, partial = "pending_admin_review", True
         update = {"status": status, "structure_score": score, "risk": risk, "findings": findings[:300],
                   "format": ({k: fmt[k] for k in ("id", "name", "supplier", "schema_version", "adapter_version")} if fmt else None),
-                  "counts": counts, "record_errors": errors, "change_set_hash": change.hexdigest(),
+                  "counts": counts, "record_errors": errors, "partial_accept": partial, "change_set_hash": change.hexdigest(),
                   "verify_timings": {**timings, "total_s": round(time.monotonic() - t0, 2)},
                   "verified_at": _now(), "updated_at": _now(), "lease_until": None}
         await db.catalogue_import_jobs.update_one({"id": job["id"]}, {"$set": update})
@@ -314,8 +331,61 @@ async def _verify(job: Dict[str, Any]) -> None:
                           f"Your file was {status.replace('_', ' ')} (structure score {score}%).", job["id"])
             if status == "quarantined":
                 await _notify(await _admin_ids(), "Suspicious catalogue file", f"Import {job['id'][:8]} was quarantined.", job["id"])
+    except sf.SupplierFileError as e:
+        await db.catalogue_import_jobs.update_one({"id": job["id"]}, {"$set": {
+            "status": "validation_failed", "structure_score": 0, "findings": [js.finding("critical", e.code, e.message)],
+            "risk": js.summarise([js.finding("critical", e.code, e.message)]), "updated_at": _now(), "lease_until": None}})
+        await _event(job, "verified", None, {"status": "validation_failed", "reason": e.code})
     finally:
-        os.remove(path)
+        if path and os.path.exists(path):
+            os.remove(path)
+
+
+async def _detect(path: str, scan: Dict[str, Any], file_type: str, vendor_id: str) -> Dict[str, Any]:
+    """Exactly one format may match the file's real structure: built-in
+    Slangcart v1/v2 (JSON only), legacy registry formats (JSON only) or the
+    vendor's approved Supplier Formats (+ admin formats shared with everyone)."""
+    from routes.supplier_formats import active_definitions
+    cache: Dict[Optional[str], List[Any]] = {}
+
+    def sample_at(items_path: Optional[str]) -> List[Any]:
+        if items_path not in cache:
+            fh, it = _items(path, {"items_path": items_path})
+            try:
+                cache[items_path] = [r for _, r in zip(range(20), it)]
+            except Exception:
+                cache[items_path] = []
+            finally:
+                fh.close()
+        return cache[items_path]
+
+    keys = scan["header"].get("_keys", [])
+    root = None if scan["is_array"] else "products"
+    hits: List[Dict[str, Any]] = []
+    if file_type == "json":
+        b = jf._builtin_match(scan["header"], scan["is_array"], sample_at(root) if (scan["is_array"] or "products" in keys) else [])
+        if b:
+            hits.append(b)
+        for f in await jf.registry():
+            if f.get("builtin"):
+                continue
+            ip = f.get("items_path")
+            if (ip is None) == scan["is_array"] and (ip is None or ip in keys) and jf._supplier_match(f, scan["header"], scan["is_array"], sample_at(ip)):
+                hits.append(f)
+    for e in await active_definitions(vendor_id):
+        ip = e.get("items_path")
+        if file_type == "json" and ((ip is None) != scan["is_array"] or (ip is not None and ip not in keys)):
+            continue
+        smp = sample_at(ip)
+        cols = list(smp[0].keys()) if smp and isinstance(smp[0], dict) else []
+        if sf.matches(e["defn"], file_type, ip, cols, smp):
+            hits.append(e)
+    if not hits:
+        raise jf.FormatError("unknown_format", "This file does not match any registered Slangcart or approved supplier format."
+                             + ("" if file_type == "json" else " CSV and Excel files need an approved Supplier Format."))
+    if len(hits) > 1:
+        raise jf.FormatError("ambiguous_format", "This file matches more than one format: " + ", ".join(h["id"] for h in hits))
+    return hits[0]
 
 
 # ───────────────────────────── approvals ─────────────────────────────
@@ -338,7 +408,7 @@ def _needed(job: Dict[str, Any]) -> int:
 async def _reauth(admin: Dict[str, Any], password: str) -> None:
     u = await db.users.find_one({"id": admin["id"]}, {"_id": 0, "password_hash": 1})
     if not u or not u.get("password_hash") or not verify_password(password or "", u["password_hash"]):
-        raise HTTPException(status_code=401, detail="Re-enter your own admin password to approve")
+        raise HTTPException(status_code=401, detail="Re-enter your own admin password to confirm")
 
 
 @router.get("/admin/catalogue/jobs")
@@ -385,7 +455,8 @@ async def admin_decide(job_id: str, payload: Dict[str, Any] = Body(...),
     await _reauth(admin, str(payload.get("password") or ""))
     if job["status"] not in ("pending_admin_review", "pending_second_approval"):
         raise HTTPException(status_code=409, detail=f"Import is {job['status']} — it can't be approved")
-    if job.get("structure_score") != 100 or job["risk"]["counts"]["critical"] or job["risk"]["counts"]["high"]:
+    ok_score = job.get("structure_score") == 100 or (job.get("structure_score") == 70 and job.get("partial_accept"))
+    if not ok_score or job["risk"]["counts"]["critical"] or job["risk"]["counts"]["high"]:
         raise HTTPException(status_code=409, detail="Critical/high findings or a score below 100% can never be approved")
     if job["risk"]["counts"]["medium"] and len(reason) < 10:
         raise HTTPException(status_code=400, detail="Medium findings need a written review note (10+ characters)")
@@ -489,6 +560,40 @@ async def _prepare(res: Dict[str, Any]) -> Dict[str, Any]:
     return apply_variants_to_payload(body, body["price"])
 
 
+EMPTY = (None, "", [], {})
+OUTCOMES = ("new", "updated", "unchanged", "rejected", "duplicate", "pending_review", "error")
+
+
+def _record(job: Dict[str, Any], i: int, body: Optional[Dict[str, Any]], status: str, **kw: Any) -> Dict[str, Any]:
+    body = body or {}
+    return {"_id": f"{job['id']}:{i}", "job_id": job["id"], "vendor_id": job["vendor_id"], "index": i,
+            "product_id": kw.get("product_id"), "supplier_sku": body.get("sku"), "barcode": body.get("barcode"),
+            "name": (kw.get("name") or body.get("name") or "")[:200], "status": status, "action": kw.get("action"),
+            "prev_price": kw.get("prev_price"), "new_price": body.get("price") if status not in ("rejected", "duplicate") else None,
+            "prev_stock": kw.get("prev_stock"), "new_stock": body.get("stock") if status not in ("rejected", "duplicate") else None,
+            "changed_fields": kw.get("changed") or [], "rejection_reason": kw.get("reason"), "validation_error": kw.get("verr"),
+            "moderation_status": kw.get("mstatus") or ("not_checked" if status in ("rejected", "duplicate", "error") else "passed"),
+            "moderation_reasons": kw.get("mreasons") or [], "prev_values": kw.get("prev_values"), "applied_at": kw.get("applied_at"),
+            "key": kw.get("key"), "retryable": status == "error", "format_id": (job.get("format") or {}).get("id"),
+            "created_at": _now()}
+
+
+def _key(body: Dict[str, Any]) -> Optional[str]:
+    return body.get("catalogue_id") or (f"sku:{body['sku']}" if body.get("sku") else None) or (f"bc:{body['barcode']}" if body.get("barcode") else None)
+
+
+def _cap(v: Any) -> Any:
+    return v if len(json.dumps(v, default=str)) <= 20_000 else {"__too_large__": True}
+
+
+async def _resolve_format(job: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    fid = job["format"]["id"]
+    if fid.startswith("sf_"):
+        from routes.supplier_formats import lookup_version
+        return await lookup_version(fid, job["vendor_id"])
+    return next((f for f in await jf.registry(include_inactive=True) if f["id"] == fid), None)
+
+
 async def _execute(job: Dict[str, Any]) -> None:
     from core.inventory import record_movement
     vendor = await db.users.find_one({"id": job["vendor_id"]}, {"_id": 0, "password_hash": 0})
@@ -496,87 +601,183 @@ async def _execute(job: Dict[str, Any]) -> None:
         raise RuntimeError("vendor no longer exists")
     if len(_valid_approvals(job)) < _needed(job) and job.get("phase") == "start":
         raise PermissionError("approvals no longer valid")
-    fmt = next((f for f in await jf.registry(include_inactive=True) if f["id"] == job["format"]["id"]), None)
+    fmt = await _resolve_format(job)
     if not fmt or fmt["adapter_version"] != job["format"]["adapter_version"]:
-        raise PermissionError("format/adapter changed since approval")
+        raise PermissionError("format/adapter changed, suspended or disabled since approval")
     t0 = time.monotonic()
     path = await _materialise(job)
     prog = dict(job.get("progress") or {})
     start_at = int(job.get("checkpoint") or 0)
     replace = job["mode"] == "replace"
+    retry = set(job.get("retry_indices") or []) if job.get("phase") == "retry" else None
     own = _ownership(vendor)
+    rules = await mod.rules(force=True)
+    if retry:
+        prog["error"] = max(0, prog.get("error", 0) - len(retry))
+    seen: Dict[str, int] = {}
+    if start_at and retry is None:                   # resume: rebuild the in-file duplicate index
+        async for r in db.product_import_records.find({"job_id": job["id"], "index": {"$lt": start_at}, "key": {"$ne": None},
+                                                        "status": {"$ne": "duplicate"}}, {"_id": 0, "key": 1, "index": 1}):
+            seen[r["key"]] = r["index"]
     fh, it = _items(path, fmt)
     try:
-        if job.get("phase") in ("start", "writing", "staging"):
+        if job.get("phase") in ("start", "writing", "staging", "retry"):
             idx, batch = -1, []
 
+            def bump(status: str) -> None:
+                prog[status] = prog.get(status, 0) + 1
+                legacy = {"new": "created", "rejected": "failed"}.get(status, status)
+                if legacy != status:
+                    prog[legacy] = prog.get(legacy, 0) + 1
+
             async def _write(batch: List[tuple]) -> None:
-                stamp = {"restored_at": _now(), "updated_at": _now(), "restore_session": job["id"], "import_job_id": job["id"]}
-                cids = [b["catalogue_id"] for _, b in batch if b.get("catalogue_id")]
-                existing = {} if replace else {r["catalogue_id"]: r async for r in db.products.find(
-                    {"vendor_id": vendor["id"], "catalogue_id": {"$in": cids}}, {"_id": 0, "id": 1, "stock": 1, "import_hash": 1, "catalogue_id": 1})}
-                ops, moves = [], []
-                for i, body in batch:
+                applied = _now()
+                stamp = {"restored_at": applied, "updated_at": applied, "restore_session": job["id"], "import_job_id": job["id"]}
+                recs: List[Dict[str, Any]] = []
+                fresh: List[tuple] = []
+                for i, body, raw_name, errs in batch:
+                    if errs:
+                        recs.append(_record(job, i, body, "rejected", name=raw_name, reason="validation", verr="; ".join(errs[:3])))
+                        continue
+                    k = _key(body)
+                    if k and k in seen and retry is None:
+                        recs.append(_record(job, i, body, "duplicate", key=k, reason=f"same product as row {seen[k] + 1}"))
+                        continue
+                    if k:
+                        seen[k] = i
+                    fresh.append((i, body, k))
+                rows: List[Dict[str, Any]] = []
+                if not replace and fresh:
+                    ors = [{"catalogue_id": {"$in": [b["catalogue_id"] for _, b, _ in fresh if b.get("catalogue_id")]}},
+                           {"sku": {"$in": [b["sku"] for _, b, _ in fresh if b.get("sku")]}},
+                           {"barcode": {"$in": [b["barcode"] for _, b, _ in fresh if b.get("barcode")]}}]
+                    rows = await db.products.find({"vendor_id": vendor["id"], "$or": ors}, {"_id": 0}).to_list(None)
+                by: Dict[str, Dict[str, List[Dict[str, Any]]]] = {"catalogue_id": {}, "sku": {}, "barcode": {}}
+                for r in rows:
+                    for f in by:
+                        if r.get(f):
+                            by[f].setdefault(str(r[f]), []).append(r)
+                ops, rec_ops_idx, moves = [], [], []
+                for i, body, k in fresh:
+                    mstatus, mreasons = mod.check_sync(body, rules)
+                    if mstatus == "rejected":
+                        recs.append(_record(job, i, body, "rejected", key=k, reason="moderation", mstatus="rejected", mreasons=mreasons))
+                        continue
+                    flag = {"is_published": False, "review_status": "pending", "review_reason": "moderation: " + "; ".join(mreasons)[:300],
+                            "review_requested_at": applied} if mstatus == "flagged" else {}
                     h = _hash(body)
                     new_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{job['id']}:{i}"))   # idempotent on retry
                     if replace:
                         ops.append(UpdateOne({"_id": f"{job['id']}:{i}"}, {"$set": {"job_id": job["id"], "doc": {
-                            "id": new_id, **body, **own, **stamp, "import_hash": h, "created_at": _now(), "is_published": False}}}, upsert=True))
+                            "id": new_id, "stock": 0, **body, **own, **stamp, "import_hash": h, "created_at": applied, "is_published": False, **flag}}}, upsert=True))
+                        recs.append(_record(job, i, body, "pending_review" if flag else "new", key=k, product_id=new_id, action="created",
+                                            mstatus=mstatus, mreasons=mreasons, applied_at=applied))
+                        rec_ops_idx.append(len(ops) - 1)
                         continue
-                    row = existing.get(body.get("catalogue_id"))
-                    if row and row.get("import_hash") == h:
-                        prog["unchanged"] = prog.get("unchanged", 0) + 1
+                    match: List[Dict[str, Any]] = []
+                    for f in ("catalogue_id", "sku", "barcode"):          # stable identifiers only — never the name
+                        if body.get(f) and by[f].get(str(body[f])):
+                            match = by[f][str(body[f])]
+                            break
+                    if len(match) > 1:
+                        recs.append(_record(job, i, body, "pending_review", key=k, action="none", mstatus=mstatus, mreasons=mreasons,
+                                            reason=f"ambiguous match: {len(match)} of your products share this identifier — review manually"))
                         continue
-                    if row:
-                        ops.append(UpdateOne({"id": row["id"], "vendor_id": vendor["id"]}, {"$set": {**body, **own, **stamp, "import_hash": h}}))
-                        d = int(body.get("stock") or 0) - int(row.get("stock") or 0)
+                    if match:
+                        row = match[0]
+                        upd = {kk: v for kk, v in body.items() if v not in EMPTY}      # absent / empty never overwrite
+                        changed = sorted(kk for kk, v in upd.items() if row.get(kk) != v)
+                        if not changed:
+                            recs.append(_record(job, i, body, "unchanged", key=k, product_id=row["id"], prev_price=row.get("price"),
+                                                prev_stock=row.get("stock"), mstatus=mstatus, mreasons=mreasons,
+                                                reason="no update was necessary"))
+                            continue
+                        prev = {kk: _cap(row.get(kk)) for kk in changed}
+                        for kk in flag:
+                            prev.setdefault(kk, row.get(kk))
+                        ops.append(UpdateOne({"id": row["id"], "vendor_id": vendor["id"]},
+                                             {"$set": {**{kk: upd[kk] for kk in changed}, **stamp, "import_hash": h, **flag}}))
+                        d = int(upd.get("stock", row.get("stock") or 0) or 0) - int(row.get("stock") or 0)
                         if d:
-                            moves.append((row["id"], d))
-                        prog["updated"] = prog.get("updated", 0) + 1
+                            moves.append((row["id"], d, upd.get("stock")))
+                        recs.append(_record(job, i, body, "pending_review" if flag else "updated", key=k, product_id=row["id"],
+                                            action="updated", prev_price=row.get("price"), prev_stock=row.get("stock"), changed=changed,
+                                            prev_values=prev, mstatus=mstatus, mreasons=mreasons, applied_at=applied))
                     else:
                         ops.append(UpdateOne({"id": new_id}, {"$setOnInsert": {
-                            "id": new_id, **body, **own, **stamp, "import_hash": h, "created_at": _now(), "is_published": False}}, upsert=True))
+                            "id": new_id, "stock": 0, **body, **own, **stamp, "import_hash": h, "created_at": applied, "is_published": False, **flag}}, upsert=True))
                         if body.get("stock"):
-                            moves.append((new_id, int(body["stock"])))
-                        prog["created"] = prog.get("created", 0) + 1
+                            moves.append((new_id, int(body["stock"]), body["stock"]))
+                        recs.append(_record(job, i, body, "pending_review" if flag else "new", key=k, product_id=new_id, action="created",
+                                            mstatus=mstatus, mreasons=mreasons, applied_at=applied))
+                    rec_ops_idx.append(len(ops) - 1)
+                failed_ops: set = set()
                 if ops:
-                    await (db.catalogue_staging if replace else db.products).bulk_write(ops, ordered=False)
+                    try:
+                        await (db.catalogue_staging if replace else db.products).bulk_write(ops, ordered=False)
+                    except BulkWriteError as e:
+                        failed_ops = {w["index"] for w in e.details.get("writeErrors", [])}
+                if failed_ops:                                   # record those rows as retryable technical errors
+                    op_of = {}
+                    j = 0
+                    for r in recs:
+                        if r["action"] in ("created", "updated"):
+                            op_of[r["_id"]] = rec_ops_idx[j]
+                            j += 1
+                    for r in recs:
+                        if op_of.get(r["_id"]) in failed_ops:
+                            r.update(status="error", retryable=True, rejection_reason="write_failed")
+                for r in recs:
+                    bump(r["status"])
+                if replace:
+                    prog["staged"] = prog.get("staged", 0) + sum(1 for r in recs if r["action"] == "created" and r["status"] != "error")
+                if recs:
+                    await db.product_import_records.bulk_write([UpdateOne({"_id": r["_id"]}, {"$set": r}, upsert=True) for r in recs], ordered=False)
                 sem = asyncio.Semaphore(20)
+                bad = {r["product_id"] for r in recs if r["status"] == "error"}
 
-                async def _mv(pid: str, d: int) -> None:
+                async def _mv(pid: str, d: int, after: Any) -> None:
                     async with sem:
-                        await record_movement(pid, d, "catalogue_import", ref=job["id"], vendor_id=vendor["id"], actor_id=vendor["id"])
-                await asyncio.gather(*(_mv(p, d) for p, d in moves))
+                        await record_movement(pid, d, "catalogue_import", ref=job["id"], vendor_id=vendor["id"],
+                                              actor_id=vendor["id"], stock_after=after)
+                await asyncio.gather(*(_mv(pp, d, a) for pp, d, a in moves if pp not in bad))
 
             while True:
                 rec = await asyncio.to_thread(next, it, None)
                 if rec is None:
                     break
                 idx += 1
-                if idx < start_at:
+                if retry is not None:
+                    if idx not in retry:
+                        continue
+                elif idx < start_at:
                     continue
                 res = jf.adapt(fmt, rec)
+                raw_name = str(rec.get("name") or "")[:80] if isinstance(rec, dict) else ""
                 if res["errors"]:
-                    prog["failed"] = prog.get("failed", 0) + 1
+                    batch.append((idx, res.get("internal") or {}, raw_name, res["errors"]))
                 else:
-                    batch.append((idx, await _prepare(res)))
-                prog["processed"] = idx + 1
-                if len(batch) >= BATCH or (idx + 1 - start_at) % BATCH == 0:
+                    batch.append((idx, await _prepare(res), raw_name, None))
+                prog["processed"] = max(prog.get("processed", 0), idx + 1)
+                if len(batch) >= BATCH:
                     await _write(batch); batch = []
-                    await _checkpoint(job, idx + 1, prog, "staging" if replace else "writing")
+                    if retry is None:
+                        await _checkpoint(job, idx + 1, prog, "staging" if replace else "writing")
             if batch:
                 await _write(batch)
-            await _checkpoint(job, idx + 1, prog, "staged" if replace else "done")
-            job["phase"] = "staged" if replace else "done"
+            done_phase = "staged" if replace else "done"
+            await _checkpoint(job, idx + 1, prog, done_phase)
+            job["phase"] = done_phase
         if replace:
             await _publish_replace(job, vendor, prog)
         timings = {"execute_s": round(time.monotonic() - t0, 2)}
         await db.catalogue_import_jobs.update_one({"id": job["id"]}, {"$set": {
-            "status": "completed", "completed_at": _now(), "updated_at": _now(), "progress": prog,
+            "status": "completed", "completed_at": _now(), "updated_at": _now(), "progress": prog, "retry_indices": [],
             "execute_timings": timings, "lease_until": None}})
         await _event(job, "completed", None, {"progress": prog, **timings})
         await _notify([vendor["id"]], "Catalogue import finished",
-                      f"{prog.get('created', 0)} new, {prog.get('updated', 0)} updated, {prog.get('unchanged', 0)} unchanged.", job["id"])
+                      f"{prog.get('new', 0)} new, {prog.get('updated', 0)} updated, {prog.get('unchanged', 0)} unchanged, "
+                      f"{prog.get('rejected', 0)} rejected, {prog.get('pending_review', 0)} for review. Download the report in Catalogue import.", job["id"])
         try:
             from routes.products_public import bust_products_public_caches
             bust_products_public_caches()
@@ -598,9 +799,9 @@ async def _checkpoint(job: Dict[str, Any], n: int, prog: Dict[str, Any], phase: 
 async def _publish_replace(job: Dict[str, Any], vendor: Dict[str, Any], prog: Dict[str, Any]) -> None:
     """Archive the live catalogue, then swap in the fully staged one."""
     staged = await db.catalogue_staging.count_documents({"job_id": job["id"]})
-    valid = (job.get("counts") or {}).get("valid")
+    valid = prog.get("staged")
     if staged != valid:
-        raise RuntimeError(f"staged {staged} records but {valid} were approved — nothing published")
+        raise RuntimeError(f"staged {staged} records but {valid} passed — nothing published")
     if job.get("phase") == "staged":
         part, buf = 0, []
         await db.catalogue_versions.delete_many({"job_id": job["id"]})          # a retried archive starts clean
@@ -635,8 +836,10 @@ async def admin_rollback(job_id: str, payload: Dict[str, Any] = Body(...),
                          admin: Dict[str, Any] = Depends(require_admin_role("super_admin"))):
     await _reauth(admin, str(payload.get("password") or ""))
     job = await db.catalogue_import_jobs.find_one({"id": job_id}, {"_id": 0})
+    if job and job["mode"] == "merge" and job["status"] == "completed":
+        return await _rollback_merge(job, admin)
     if not job or job["mode"] != "replace" or job["status"] != "completed":
-        raise HTTPException(status_code=409, detail="Only a completed Replace can be rolled back")
+        raise HTTPException(status_code=409, detail="Only a completed import can be rolled back")
     vid = job["vendor_id"]
     await db.products.delete_many({"vendor_id": vid, "import_job_id": job_id})
     restored = 0
@@ -649,6 +852,65 @@ async def admin_rollback(job_id: str, payload: Dict[str, Any] = Body(...),
     await _event(job, "rolled_back", admin, {"restored": restored})
     await _notify([vid], "Catalogue restored", "Your previous catalogue was put back by an admin.", job_id)
     return {"ok": True, "restored": restored}
+
+
+async def _rollback_merge(job: Dict[str, Any], admin: Dict[str, Any]) -> Dict[str, Any]:
+    """Undo a Merge record by record — only where it is still safe:
+    * updated product → previous values back, if nothing touched it since
+    * new product     → removed, if untouched since AND never ordered
+    Anything else is skipped and listed with the reason."""
+    from core.inventory import record_movement
+    res = {"restored": 0, "removed": 0, "skipped": []}
+    async for r in db.product_import_records.find({"job_id": job["id"], "action": {"$in": ["created", "updated"]},
+                                                   "status": {"$ne": "error"}}, {"_id": 0}):
+        p = await db.products.find_one({"id": r["product_id"], "vendor_id": job["vendor_id"]}, {"_id": 0, "id": 1, "updated_at": 1, "stock": 1})
+        if not p:
+            res["skipped"].append({"row": r["index"] + 1, "reason": "product no longer exists"}); continue
+        if p.get("updated_at") != r.get("applied_at"):
+            res["skipped"].append({"row": r["index"] + 1, "reason": "changed after the import"}); continue
+        if r["action"] == "updated":
+            prev = r.get("prev_values") or {}
+            if any(isinstance(v, dict) and v.get("__too_large__") for v in prev.values()):
+                res["skipped"].append({"row": r["index"] + 1, "reason": "previous value too large to keep"}); continue
+            sets = {k: v for k, v in prev.items() if v is not None}
+            unsets = {k: "" for k, v in prev.items() if v is None}
+            await db.products.update_one({"id": p["id"]}, {**({"$set": {**sets, "updated_at": _now()}}), **({"$unset": unsets} if unsets else {})})
+            d = int(prev.get("stock", p.get("stock")) or 0) - int(p.get("stock") or 0)
+            if "stock" in prev and d:
+                await record_movement(p["id"], d, "catalogue_import_rollback", ref=job["id"], vendor_id=job["vendor_id"], actor_id=admin["id"])
+            res["restored"] += 1
+        else:
+            if await db.orders.find_one({"items.product_id": p["id"]}, {"_id": 1}):
+                res["skipped"].append({"row": r["index"] + 1, "reason": "has orders — kept"}); continue
+            await db.products.delete_one({"id": p["id"], "vendor_id": job["vendor_id"], "import_job_id": job["id"]})
+            await db.cart_items.delete_many({"product_id": p["id"]})
+            res["removed"] += 1
+    await db.catalogue_import_jobs.update_one({"id": job["id"]}, {"$set": {
+        "status": "rolled_back", "rolled_back_at": _now(), "rolled_back_by": admin["id"],
+        "rollback_result": {"restored": res["restored"], "removed": res["removed"], "skipped": len(res["skipped"]),
+                            "skipped_rows": res["skipped"][:500]}}})
+    await _event(job, "rolled_back", admin, {"restored": res["restored"], "removed": res["removed"], "skipped": len(res["skipped"])})
+    await _notify([job["vendor_id"]], "Catalogue import undone",
+                  f"An admin undid import {job['id'][:8]}: {res['restored']} restored, {res['removed']} removed, {len(res['skipped'])} kept.", job["id"])
+    return {"ok": True, "restored": res["restored"], "removed": res["removed"], "skipped": len(res["skipped"])}
+
+
+@router.post("/admin/catalogue/jobs/{job_id}/retry-failed")
+async def admin_retry_failed(job_id: str, admin: Dict[str, Any] = Depends(require_admin_role(*ADMIN_ROLES))):
+    """Re-run only rows that hit a technical write error (validation and
+    moderation rejections are final — they need a corrected file)."""
+    job = await db.catalogue_import_jobs.find_one({"id": job_id}, {"_id": 0})
+    if not job or job["status"] != "completed" or job["mode"] != "merge":
+        raise HTTPException(status_code=409, detail="Only a completed Merge can retry failed rows")
+    idx = [r["index"] async for r in db.product_import_records.find({"job_id": job_id, "status": "error", "retryable": True}, {"_id": 0, "index": 1})]
+    if not idx:
+        raise HTTPException(status_code=409, detail="No rows are eligible for a retry")
+    res = await db.catalogue_import_jobs.update_one({"id": job_id, "status": "completed"}, {"$set": {
+        "status": "queued", "phase": "retry", "retry_indices": idx, "attempts": 0, "updated_at": _now()}})
+    if not res.modified_count:
+        raise HTTPException(status_code=409, detail="The import changed — reload it")
+    await _event(job, "retry_requested", admin, {"rows": len(idx)})
+    return {"ok": True, "rows": len(idx)}
 
 
 # ───────────────────────────── worker loop ─────────────────────────────
@@ -697,17 +959,38 @@ async def run_once() -> bool:
     return True
 
 
+async def _purge_samples() -> None:
+    """Retention: supplier sample files expire after 30 days unless a format
+    version still references them."""
+    used = set(await db.supplier_format_versions.distinct("sample_id"))
+    old = [s["id"] async for s in db.supplier_format_samples.find({"expires_at": {"$lt": _now()}}, {"_id": 0, "id": 1}).limit(500)]
+    gone = [i for i in old if i not in used]
+    if gone:
+        await db.supplier_format_samples.delete_many({"id": {"$in": gone}})
+
+
 async def worker_loop() -> None:
     await asyncio.sleep(10)
     for coll, keys in ((db.catalogue_import_jobs, [("id", 1)]), (db.catalogue_import_jobs, [("vendor_id", 1), ("created_at", -1)]),
                        (db.catalogue_import_jobs, [("status", 1), ("lease_until", 1)]), (db.catalogue_upload_chunks, [("job_id", 1), ("seq", 1)]),
-                       (db.catalogue_staging, [("job_id", 1)]), (db.catalogue_versions, [("job_id", 1), ("part", 1)])):
+                       (db.catalogue_staging, [("job_id", 1)]), (db.catalogue_versions, [("job_id", 1), ("part", 1)]),
+                       (db.product_import_records, [("job_id", 1), ("index", 1)]), (db.product_import_records, [("product_id", 1)]),
+                       (db.product_import_records, [("job_id", 1), ("status", 1)]),
+                       (db.supplier_formats, [("id", 1)]), (db.supplier_formats, [("vendor_id", 1), ("state", 1)]),
+                       (db.supplier_format_versions, [("format_id", 1), ("version", 1)]), (db.supplier_format_versions, [("status", 1)]),
+                       (db.supplier_format_samples, [("id", 1)]), (db.supplier_format_samples, [("uploaded_by", 1), ("created_at", 1)]),
+                       (db.moderation_rules, [("active", 1)]),
+                       (db.products, [("vendor_id", 1), ("sku", 1)]), (db.products, [("vendor_id", 1), ("barcode", 1)])):
         try:
             await coll.create_index(keys)
         except Exception as e:
             log.warning("catalogue job index: %s", e)
+    last_purge = 0.0
     while True:
         try:
+            if time.monotonic() - last_purge > 3600:
+                last_purge = time.monotonic()
+                await _purge_samples()
             if not await run_once():
                 await asyncio.sleep(3)
         except Exception as e:

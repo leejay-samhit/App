@@ -474,6 +474,10 @@ export default function VendorDashboard() {
               <Feather name="upload-cloud" size={15} color={colors.primary} />
               <Text style={styles.backupBtnText}>Restore from a backup file</Text>
             </TouchableOpacity>
+            <TouchableOpacity onPress={() => router.push("/vendor/json-import" as any)} style={styles.backupBtn} testID="vendor-import-empty">
+              <Feather name="file-text" size={15} color={colors.primary} />
+              <Text style={styles.backupBtnText}>Bulk import a supplier file</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           <ScrollView
@@ -490,6 +494,14 @@ export default function VendorDashboard() {
             }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={colors.primary} />}
           >
+            <TouchableOpacity onPress={() => router.push("/vendor/json-import" as any)} style={styles.backupRow} testID="vendor-imports-open">
+              <Feather name="upload-cloud" size={16} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.backupRowTitle}>Bulk import · supplier formats · reports</Text>
+                <Text style={styles.backupRowHint}>Import JSON, CSV or Excel files, see the import history and download reports</Text>
+              </View>
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
             <TouchableOpacity onPress={() => router.push("/vendor/catalogue-backup" as any)} style={styles.backupRow} testID="vendor-backup-open">
               <Feather name="hard-drive" size={16} color={colors.primary} />
               <View style={{ flex: 1 }}>
@@ -1028,7 +1040,7 @@ const styles = StyleSheet.create({
   primaryBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", backgroundColor: colors.primary, borderRadius: radii.button, paddingVertical: 14, marginTop: 20 },
   primaryBtnText: { color: colors.primaryFg, fontWeight: "800", fontSize: 14 },
   // Jun 2026 — catalogue backup / restore entry points (Phase 4A).
-  backupBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 12, paddingVertical: 12, paddingHorizontal: 16, borderRadius: radii.button, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  backupBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 12, minHeight: 44, paddingVertical: 12, paddingHorizontal: 16, borderRadius: radii.button, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   backupBtnText: { color: colors.primary, fontWeight: "800", fontSize: 13 },
   backupRow: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, marginBottom: 12, borderRadius: radii.card, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   backupRowTitle: { fontSize: 13.5, fontWeight: "800", color: colors.textMain },

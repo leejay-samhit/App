@@ -1,0 +1,36 @@
+{
+  "summary": "Retest of the 7 fixes from iteration_131 (frontend at 390x844, plus 3 API checks). All 7 fixes are verified. (1) In the vendor and admin RESULT lists, rejected rows show 'Row 5 · Broken price · SKU-5' and 'Row 7 · Tiger skin… rug · SKU-7'. The CSV report has Product Name and Supplier SKU filled on REJECTED rows. (2) Moderation-rule chips wrap: 'Reject' (asf-rule-action-reject) moves to its own line at x=33 and is 69x44. A real tap selects it, and adding a TEST_ reject rule worked. (3) /vendor/json-import shows a spinner while the jobs request is slowed by 2.5s, with no 'No imports yet.'. A finished job shows only the RESULT chips and no 'Records … new …' line. DOWNLOAD REPORT has an 18px top margin. (4) The gw-password placeholder reads 'Your admin password (to approve or undo)'. Suspend/Disable are hidden on the pending (f3) and draft (f2) formats and shown on the active approved format (f1). (5) A vendor with 0 products sees 'Bulk import a supplier file' (vendor-import-empty), which opens /vendor/json-import. The catalogue-backup Import card has a chevron. (6) sf-confirm-mrp is no longer inside sf-map-mrp in the DOM. Tapping it confirms MRP without opening the options list. Saving while MRP is unconfirmed shows the 'Check the suggestions' alert. Options have testIDs sf-opt-<key>-<path> and are 44px tall, and the 'Not mapped' option works. The saved mapping persisted. (7) A 'Barcode' column is suggested for Barcode (high) and Supplier Product ID stays on Item Code. 'MRP Rs' is suggested for MRP as low confidence and unconfirmed. Small leftovers are listed below. Deprecated packages: none checked or found in the reviewed files.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Import report findings (vendor json-import)", "issue": "The findings bullets ('• [medium] 1 of 7 rows fail…') are still flush under the Excel/CSV/JSON buttons. The measured gap is 0px. The fix added space above DOWNLOAD REPORT but not below the buttons. Add a top margin to the findings block or give it a heading. Ref: /app/frontend/app/vendor/json-import.tsx:137-142", "testID": "report-download-csv", "priority": "LOW"},
+      {"component": "Rejected row reason (import-report)", "issue": "A moderation-rejected row shows the raw code 'moderation' as its reason in the RESULT list. The CSV report says 'Rejected by moderation'. Map rejection_reason codes to readable text. Ref: /app/frontend/src/import-report.tsx:67", "testID": "report-tab-rejected", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Supplier format editor", "issues": ["The sf-confirm-* button is 40x40, below the 44pt touch target (sfStyles.confirm)."]},
+      {"screen": "vendor/dashboard empty state", "issues": ["vendor-import-empty and vendor-backup-empty are 42px tall, below 44pt.", "The 'Add product' pill label looks tight or clipped at its right edge at 390px."]},
+      {"screen": "Import details", "issues": ["On a completed job the findings still say '…rows fail validation and will be rejected' (future tense, pre-check wording)."]}
+    ],
+    "react_native_issues": [
+      {"component": "missing testID", "issue": "The 'Required in every row' toggle in the mapping options still has no testID. Ref: /app/frontend/src/supplier-format-editor.tsx:132"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter141_retest_fixes.py", "/app/backend/tests/ui_seed_iter141_empty_vendor.py", "/app/test_reports/pytest/pytest_iter141.xml"],
+  "action_items": [
+    "Add a top margin (about 12px) above the findings list that follows ImportReport in vendor/json-import (and in admin json-gateway if it is reordered).",
+    "Show readable text for rejection_reason codes such as 'moderation' in the import-report row list.",
+    "Make sf-confirm-* 44x44 and make the empty-dashboard buttons at least 44px tall.",
+    "Add a testID (for example sf-required-<key>) to the 'Required in every row' toggle."
+  ],
+  "critical_code_review_comments": [
+    "vendor/dashboard.tsx is 1179 lines. Split it into smaller modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter141_retest_fixes.py (new)", "/app/backend/tests/ui_seed_iter141_empty_vendor.py (new)"],
+  "success_rate": {"backend": "100% (3/3 retest API checks)", "frontend": "100% (7/7 fixes verified; 2 low cosmetic leftovers)"},
+  "seed_data_creation": "Seeded with ui_seed_iter140_supplier_formats.py and ui_seed_iter141_empty_vendor.py. Also created a TEST_ moderation rule and a TEST_Sup supplier format. All of it was removed with each script's cleanup (4 users, 2 jobs, 5 formats, rules).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The playwright dialog handler must be async (async def h(d): await d.accept()). A sync lambda that calls dlg.accept() leaves the alert open and hangs the page. To find a job in admin json-gateway, pick gw-search-key-import_id, then use gw-search and gw-search-go, then gw-found-<id>. The admin supplier-formats list opens on the Approvals tab, so tap asf-tab-all to see approved or draft formats. For an empty vendor, run ui_seed_iter141_empty_vendor.py seed|cleanup.",
+  "rca_of_issue": ""
+}

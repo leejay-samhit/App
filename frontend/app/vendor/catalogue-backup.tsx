@@ -254,7 +254,8 @@ export default function VendorCatalogueBackup() {
         <TouchableOpacity onPress={() => router.push("/vendor/json-import" as any)} style={styles.card} testID="catalogue-open-gateway">
           <View style={styles.cardHead}>
             <Feather name="shield" size={18} color={colors.primary} />
-            <Text style={styles.cardTitle}>Import a catalogue file</Text>
+            <Text style={[styles.cardTitle, { flex: 1 }]}>Import a catalogue file</Text>
+            <Feather name="chevron-right" size={18} color={colors.textMuted} />
           </View>
           <Text style={styles.cardBody}>
             Upload once — the server checks the file, an admin approves it and you confirm.

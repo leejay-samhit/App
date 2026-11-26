@@ -37,7 +37,7 @@ const SCOPED_ROLES = SCOPED_ADMIN_ROLES;
 // Reachable from /admin/more.tsx (or a direct link) — never in the tab bar.
 const HIDDEN = [
   "transactions", "settings", "kyc", "orders", "audit", "roadmap", "admins",
-  "approvals", "backups", "cashback", "backup-file", "reset-center", "json-gateway",
+  "approvals", "backups", "cashback", "backup-file", "reset-center", "json-gateway", "supplier-formats",
   "products", "promo-banners", "shop-layout", "branding", "rejected",
   "approved", "tickets", "ticket", "payment-gateway", "vendor-applications",
   "vendor-edit-requests", "service-applications", "system-wallet", "vendors",

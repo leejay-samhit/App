@@ -11,6 +11,10 @@ import { useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { notify } from "../../src/notify";
+import { ImportReport } from "../../src/import-report";
+
+const SEARCH_KEYS: [string, string][] = [["vendor", "Vendor name / ID"], ["supplier", "Supplier"], ["import_id", "Import ID"],
+  ["product_id", "Product ID"], ["format_id", "Format ID"], ["reason", "Rejection reason"]];
 
 const FILTERS = ["pending_admin_review", "pending_second_approval", "pending_vendor_confirmation", "quarantined", "correction_requested",
   "validation_failed", "queued", "processing", "failed", "completed", "rolled_back", "rejected", "cancelled"];
@@ -26,11 +30,23 @@ export default function JsonGateway() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [searchKey, setSearchKey] = useState("vendor");
+  const [query, setQuery] = useState("");
+  const [moderation, setModeration] = useState("");
+  const [found, setFound] = useState<{ jobs: any[]; total: number } | null>(null);
 
   const load = useCallback(async () => {
     try { const { data } = await api.get<any>("/admin/catalogue/jobs", { params: { status: filter } }); setList(data); }
     catch (e) { notify("Couldn't load", formatApiError(e)); }
   }, [filter]);
+  const search = useCallback(async (skip = 0) => {
+    if (!query.trim() && !moderation) { setFound(null); return; }
+    try {
+      const { data } = await api.get<any>("/admin/catalogue/history", { params: {
+        ...(query.trim() ? { [searchKey]: query.trim() } : {}), ...(moderation ? { moderation } : {}), skip, limit: 30 } });
+      setFound((f) => (skip && f ? { jobs: [...f.jobs, ...data.jobs], total: data.total } : data));
+    } catch (e) { notify("Search failed", formatApiError(e)); }
+  }, [query, searchKey, moderation]);
   useEffect(() => { load(); }, [load]);
 
   const openJob = async (id: string) => {
@@ -39,17 +55,24 @@ export default function JsonGateway() {
   };
 
   const act = (action: string) => {
-    if (action !== "rollback") { run(action); return; }
-    notify("Roll back this Replace?", "The products from this import are removed and the previous catalogue is put back.",
-      [{ text: "Cancel", style: "cancel" }, { text: "Roll back", style: "destructive", onPress: () => run(action) }]);
+    if (action !== "rollback" && action !== "retry") { run(action); return; }
+    const merge = job.mode === "merge";
+    notify(action === "retry" ? "Retry failed rows?" : merge ? "Undo this merge?" : "Roll back this Replace?",
+      action === "retry" ? "Only rows that hit a technical error are run again."
+        : merge ? "Updated products get their previous values back and new products are removed — unless they changed since or have orders."
+          : "The products from this import are removed and the previous catalogue is put back.",
+      [{ text: "Cancel", style: "cancel" }, { text: action === "retry" ? "Retry" : "Roll back", style: "destructive", onPress: () => run(action) }]);
   };
 
   const run = async (action: string) => {
     setBusy(true);
     try {
-      const url = action === "rollback" ? `/admin/catalogue/jobs/${job.id}/rollback` : `/admin/catalogue/jobs/${job.id}/decision`;
+      const url = action === "rollback" ? `/admin/catalogue/jobs/${job.id}/rollback`
+        : action === "retry" ? `/admin/catalogue/jobs/${job.id}/retry-failed` : `/admin/catalogue/jobs/${job.id}/decision`;
       const { data } = await api.post<any>(url, { action, password, reason: note });
-      notify("Done", action === "rollback" ? `Restored ${data.restored} products.` : `Status: ${String(data.status).replace(/_/g, " ")}`);
+      notify("Done", action === "rollback"
+        ? `Restored ${data.restored} products${data.removed != null ? `, removed ${data.removed}, kept ${data.skipped} (changed since or ordered)` : ""}.`
+        : action === "retry" ? `${data.rows} rows queued again.` : `Status: ${String(data.status).replace(/_/g, " ")}`);
       await openJob(job.id); load();
     } catch (e) { notify("Not allowed", formatApiError(e)); } finally { setBusy(false); }
   };
@@ -66,6 +89,40 @@ export default function JsonGateway() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}>
         {!job ? (
           <>
+            <Text style={s.section}>VENDOR IMPORT HISTORY</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+              {SEARCH_KEYS.map(([k, label]) => (
+                <TouchableOpacity key={k} onPress={() => setSearchKey(k)} style={[s.chip, searchKey === k && s.chipOn]} testID={`gw-search-key-${k}`}>
+                  <Text style={[s.chipText, searchKey === k && { color: "#fff" }]}>{label}</Text>
+                </TouchableOpacity>
+              ))}
+              {["flagged", "rejected"].map((m) => (
+                <TouchableOpacity key={m} onPress={() => setModeration(moderation === m ? "" : m)} style={[s.chip, moderation === m && s.chipOn]} testID={`gw-mod-${m}`}>
+                  <Text style={[s.chipText, moderation === m && { color: "#fff" }]}>moderation {m}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            <View style={{ flexDirection: "row", gap: 8, marginBottom: 12 }}>
+              <TextInput value={query} onChangeText={setQuery} onSubmitEditing={() => search()} returnKeyType="search" placeholder="Search…"
+                placeholderTextColor={colors.textMuted} style={[s.input, { flex: 1, marginTop: 0 }]} testID="gw-search" />
+              <TouchableOpacity onPress={() => search()} style={[s.btn, { paddingHorizontal: 16, marginTop: 0 }]} testID="gw-search-go"><Feather name="search" size={16} color="#fff" /></TouchableOpacity>
+            </View>
+            {found ? (
+              <>
+                <Text style={s.body}>{found.total} import(s) found · <Text onPress={() => { setFound(null); setQuery(""); setModeration(""); }} style={{ color: colors.primary, fontWeight: "800" }}>clear</Text></Text>
+                {found.jobs.map((j) => (
+                  <TouchableOpacity key={j.id} style={s.card} onPress={() => openJob(j.id)} testID={`gw-found-${j.id}`}>
+                    <Text style={s.cardTitle}>{j.vendor_name || j.vendor_id} · {j.mode} · {j.status.replace(/_/g, " ")}</Text>
+                    <Text style={s.body}>{j.filename} · {j.format?.supplier || "—"} · {j.format?.id || "—"}</Text>
+                    <Text style={s.meta}>Import {j.id.slice(0, 8)} · {new Date(j.created_at).toLocaleString()} · new {j.progress?.new || 0} · updated {j.progress?.updated || 0} · rejected {j.progress?.rejected || 0} · review {j.progress?.pending_review || 0} · reports downloaded {j.downloads}</Text>
+                  </TouchableOpacity>
+                ))}
+                {found.jobs.length < found.total ? (
+                  <TouchableOpacity onPress={() => search(found.jobs.length)} style={s.btnGhost}><Text style={s.btnGhostText}>Load more</Text></TouchableOpacity>
+                ) : null}
+                <Text style={s.section}>APPROVAL QUEUE</Text>
+              </>
+            ) : null}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
               {FILTERS.map((f) => (
                 <TouchableOpacity key={f} onPress={() => setFilter(f)} style={[s.chip, filter === f && s.chipOn]} testID={`gw-filter-${f}`}>
@@ -90,15 +147,18 @@ export default function JsonGateway() {
             <Text style={s.body}>Format: {job.format ? `${job.format.name} · schema ${job.format.schema_version} · adapter ${job.format.adapter_version}` : "not recognised"}</Text>
             <Text style={s.body}>Structure compatibility: {job.structure_score ?? "—"}%</Text>
             <Text style={s.body}>Security risk: {job.risk?.level} ({Object.entries(job.risk?.counts || {}).map(([k, v]) => `${k} ${v}`).join(", ")})</Text>
-            {job.counts ? <Text style={s.body}>Records {job.counts.total} · new {job.counts.new} · update {job.counts.update} · unchanged {job.counts.unchanged} · rejected {job.counts.rejected}</Text> : null}
+            {job.counts && !job.progress ? <Text style={s.body}>Records {job.counts.total} · new {job.counts.new} · update {job.counts.update} · unchanged {job.counts.unchanged} · rejected {job.counts.rejected}</Text> : null}
             <Text style={s.body}>Approvals: {job.approvals_valid}/{job.approvals_needed}</Text>
             {(job.findings || []).length || (job.record_errors || []).length ? <Text style={s.section}>FINDINGS</Text> : null}
             {(job.findings || []).slice(0, 30).map((f: any, i: number) => <Text key={i} style={s.finding}>• [{f.severity}] {f.message}{f.where ? ` (${f.where})` : ""}</Text>)}
             {(job.record_errors || []).slice(0, 10).map((e: any) => <Text key={e.index} style={s.finding}>• Record {e.index + 1}: {e.errors.join("; ")}</Text>)}
+            {job.uploader_id ? <Text style={s.meta}>Uploaded by {job.uploader_id} · approved by {(job.approvals || []).map((a: any) => a.approver_id).join(", ") || "—"}</Text> : null}
+            {job.rolled_back_at ? <Text style={s.body}>Rolled back {new Date(job.rolled_back_at).toLocaleString()}{job.rollback_result ? ` · restored ${job.rollback_result.restored}, removed ${job.rollback_result.removed}, kept ${job.rollback_result.skipped}` : ""}</Text> : null}
+            {["completed", "rolled_back", "failed"].includes(job.status) && job.progress ? <ImportReport job={job} base="/admin/catalogue/jobs" /> : null}
             <Text style={s.section}>HISTORY</Text>
             {(job.history || []).slice(-12).map((h: any, i: number) => <Text key={i} style={s.meta}>{new Date(h.at).toLocaleString()} · {h.event} · {h.role || ""}</Text>)}
             <TextInput value={note} onChangeText={setNote} placeholder="Review note / reason" placeholderTextColor={colors.textMuted} style={s.input} testID="gw-note" />
-            <TextInput value={password} onChangeText={setPassword} placeholder="Your admin password (to approve)" secureTextEntry placeholderTextColor={colors.textMuted} style={s.input} testID="gw-password" />
+            <TextInput value={password} onChangeText={setPassword} placeholder="Your admin password (to approve or undo)" secureTextEntry placeholderTextColor={colors.textMuted} style={s.input} testID="gw-password" />
             {busy ? <ActivityIndicator color={colors.primary} /> : (
               <View style={s.actions}>
                 {["pending_admin_review", "pending_second_approval"].includes(job.status) ? (
@@ -110,8 +170,11 @@ export default function JsonGateway() {
                     <TouchableOpacity onPress={() => act("reject")} style={[s.btnGhost, { borderColor: "#B3261E" }]} testID="gw-reject"><Text style={[s.btnGhostText, { color: "#B3261E" }]}>Reject</Text></TouchableOpacity>
                   </>
                 ) : null}
-                {job.mode === "replace" && job.status === "completed" ? (
-                  <TouchableOpacity onPress={() => act("rollback")} style={[s.btnGhost, { borderColor: "#B3261E" }]} testID="gw-rollback"><Text style={[s.btnGhostText, { color: "#B3261E" }]}>Roll back to previous catalogue</Text></TouchableOpacity>
+                {job.status === "completed" ? (
+                  <TouchableOpacity onPress={() => act("rollback")} style={[s.btnGhost, { borderColor: "#B3261E" }]} testID="gw-rollback"><Text style={[s.btnGhostText, { color: "#B3261E" }]}>{job.mode === "replace" ? "Roll back to previous catalogue" : "Undo this merge"}</Text></TouchableOpacity>
+                ) : null}
+                {job.status === "completed" && job.mode === "merge" && job.progress?.error ? (
+                  <TouchableOpacity onPress={() => act("retry")} style={s.btnGhost} testID="gw-retry"><Text style={s.btnGhostText}>Retry {job.progress.error} failed rows</Text></TouchableOpacity>
                 ) : null}
               </View>
             )}

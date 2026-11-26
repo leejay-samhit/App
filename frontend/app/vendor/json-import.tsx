@@ -14,6 +14,7 @@ import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { notify } from "../../src/notify";
 import { fileSize, sendPieces } from "../../src/chunk-upload";
+import { ImportReport } from "../../src/import-report";
 
 const LABEL: Record<string, string> = {
   uploading: "Uploading", scanning: "Checking file", validation_failed: "Needs fixing", quarantined: "Held for security review",
@@ -30,10 +31,12 @@ export default function JsonImport() {
   const [busy, setBusy] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     try { const { data } = await api.get<any>("/vendor/me/catalogue/jobs"); setJobs(data.jobs || []); setLoadError(""); }
     catch (e) { setLoadError(formatApiError(e) || "Couldn't load your imports — pull down to retry."); }
+    finally { setLoaded(true); }
   }, []);
   const openJob = useCallback(async (id: string) => {
     try { const { data } = await api.get<any>(`/vendor/me/catalogue/jobs/${id}`); setOpen(data); } catch (e) { notify("Couldn't load", formatApiError(e)); }
@@ -48,7 +51,7 @@ export default function JsonImport() {
 
   const upload = useCallback(async (mode: "merge" | "replace") => {
     try {
-      const res = await DocumentPicker.getDocumentAsync({ type: ["application/json", "*/*"], copyToCacheDirectory: true });
+      const res = await DocumentPicker.getDocumentAsync({ type: ["application/json", "text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "*/*"], copyToCacheDirectory: true });
       if (res.canceled || !res.assets?.[0]) return;
       const a: any = res.assets[0];
       const f = { uri: a.uri, name: a.name || "catalogue.json", size: await fileSize(a), file: a.file };
@@ -91,7 +94,12 @@ export default function JsonImport() {
           <>
             <View style={s.card}>
               <Text style={s.cardTitle}>Upload a catalogue file</Text>
-              <Text style={s.body}>Slangcart backup files (v1, v2) and registered supplier formats. Every file is checked, approved by an admin and confirmed by you before anything changes.</Text>
+              <Text style={s.body}>Slangcart backup files (JSON v1, v2) and your approved supplier formats (JSON, CSV or Excel). Every file is checked, approved by an admin and confirmed by you before anything changes.</Text>
+              <TouchableOpacity onPress={() => router.push("/vendor/supplier-formats" as any)} style={s.linkRow} testID="jsonimp-formats">
+                <Feather name="sliders" size={16} color={colors.primary} />
+                <Text style={s.linkText}>Supplier formats — set up a new supplier file</Text>
+                <Feather name="chevron-right" size={16} color={colors.textMuted} />
+              </TouchableOpacity>
               <TouchableOpacity disabled={!!busy} onPress={() => upload("merge")} style={[s.btn, !!busy && s.dim]} testID="jsonimp-merge">
                 <Feather name="plus-circle" size={16} color="#fff" /><Text style={s.btnText}>Merge — add & update</Text>
               </TouchableOpacity>
@@ -102,7 +110,8 @@ export default function JsonImport() {
             </View>
             <Text style={s.section}>MY IMPORTS</Text>
             {loadError ? <Text style={s.warn} testID="jsonimp-load-error">{loadError}</Text> : null}
-            {jobs.length === 0 && !loadError ? <Text style={s.body}>No imports yet.</Text> : jobs.map((j) => (
+            {!loaded ? <ActivityIndicator color={colors.primary} /> : null}
+            {jobs.length === 0 && !loadError && loaded ? <Text style={s.body}>No imports yet.</Text> : jobs.map((j) => (
               <TouchableOpacity key={j.id} style={s.card} onPress={() => openJob(j.id)} testID={`jsonimp-job-${j.id}`}>
                 <Text style={s.cardTitle}>{j.filename} · {j.mode}</Text>
                 <Text style={s.body}>{LABEL[j.status] || j.status}{j.progress?.processed ? ` · ${j.progress.processed}/${j.counts?.total ?? "?"}` : ""}</Text>
@@ -116,9 +125,12 @@ export default function JsonImport() {
             <Text style={s.status}>{LABEL[open.status] || open.status}</Text>
             {open.format ? <Text style={s.body}>Format: {open.format.name} (adapter {open.format.adapter_version})</Text> : null}
             {open.structure_score != null ? <Text style={s.body}>Structure score: {open.structure_score}% · Security risk: {open.risk?.level}</Text> : null}
-            {open.counts ? <Text style={s.body}>Records {open.counts.total} · new {open.counts.new} · update {open.counts.update} · unchanged {open.counts.unchanged} · rejected {open.counts.rejected}</Text> : null}
-            {LIVE.has(open.status) || open.status === "completed" ? (
-              <Text style={s.body}>Processed {pr.processed || 0} · created {pr.created || 0} · updated {pr.updated || 0} · unchanged {pr.unchanged || 0} · failed {pr.failed || 0}</Text>
+            {open.counts && !open.progress ? <Text style={s.body}>Records {open.counts.total} · new {open.counts.new} · update {open.counts.update} · unchanged {open.counts.unchanged} · rejected {open.counts.rejected}</Text> : null}
+            {LIVE.has(open.status) ? (
+              <Text style={s.body}>Processed {pr.processed || 0} of {open.counts?.total ?? "?"} · new {pr.new || pr.created || 0} · updated {pr.updated || 0} · unchanged {pr.unchanged || 0} · rejected {pr.rejected || pr.failed || 0}</Text>
+            ) : null}
+            {["completed", "rolled_back", "failed"].includes(open.status) && open.progress ? (
+              <ImportReport job={open} base="/vendor/me/catalogue/jobs" />
             ) : null}
             {open.decision_reason ? <Text style={s.warn}>Admin note: {open.decision_reason}</Text> : null}
             {open.error ? <Text style={s.warn}>Error: {open.error}</Text> : null}
@@ -169,4 +181,6 @@ const s = StyleSheet.create({
   btnGhost: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", minHeight: 48, borderRadius: radii.button, borderWidth: 1, borderColor: colors.primary, marginTop: 10 },
   btnGhostText: { color: colors.primary, fontWeight: "800" },
   dim: { opacity: 0.5 },
+  linkRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, marginTop: 6 },
+  linkText: { flex: 1, color: colors.primary, fontWeight: "700", fontSize: 13 },
 });

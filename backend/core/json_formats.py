@@ -126,6 +126,9 @@ def items_path(fmt: Dict[str, Any]) -> Optional[str]:
 
 def adapt(fmt: Dict[str, Any], rec: Any) -> Dict[str, Any]:
     """Raw record → {internal, errors, warnings, migrations} (canonical model)."""
+    if fmt.get("kind") == "supplier_v2":                 # Supplier Format Setup (JSON / CSV / Excel)
+        from core import supplier_formats as sf
+        return sf.adapt(fmt["defn"], rec)
     if fmt["id"] == "slangcart.v1":
         return cat.to_internal(rec, 1)
     if fmt["id"] == "slangcart.v2":

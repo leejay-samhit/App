@@ -161,6 +161,18 @@ export default function More() {
                 wipe — the owner's rule: nothing is destroyed without a
                 restorable file in hand. */}
             <TouchableOpacity
+              onPress={() => router.push("/admin/supplier-formats" as any)}
+              style={[styles.dangerRow, { borderColor: colors.primary, borderWidth: 1 }]}
+              testID="more-supplier-formats"
+            >
+              <View style={[styles.dangerIcon, { backgroundColor: colors.primary }]}><Feather name="sliders" size={16} color="#fff" /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.dangerText, { color: colors.textMain }]}>Supplier formats · moderation rules</Text>
+                <Text style={styles.dangerHint}>Approve vendor supplier formats, version history, restricted words and photos.</Text>
+              </View>
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+            <TouchableOpacity
               onPress={() => router.push("/admin/json-gateway" as any)}
               style={[styles.dangerRow, { borderColor: colors.primary, borderWidth: 1 }]}
               testID="more-json-gateway"
@@ -168,7 +180,7 @@ export default function More() {
               <View style={[styles.dangerIcon, { backgroundColor: colors.primary }]}><Feather name="shield" size={16} color="#fff" /></View>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.dangerText, { color: colors.textMain }]}>Security centre · JSON gateway</Text>
-                <Text style={styles.dangerHint}>Review, approve or reject vendor catalogue imports.</Text>
+                <Text style={styles.dangerHint}>Approve imports, vendor import history, reports, undo and retry.</Text>
               </View>
               <Feather name="chevron-right" size={18} color={colors.textMuted} />
             </TouchableOpacity>

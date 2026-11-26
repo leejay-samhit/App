@@ -1,0 +1,52 @@
+{
+  "summary": "Frontend-only test (390x844) of Supplier Format Management, Import Report and admin Vendor Import History. Data was seeded through the API with backend/tests/ui_seed_iter140_supplier_formats.py and removed afterwards. Everything requested works: vendor dashboard -> json-import -> supplier formats; format list, editor (real CSV picked through the web file chooser, suggestions, confirm, manual re-map, save, bad-file error), version card, Test on sample -> Submit (shown only after a passing test), Withdraw confirm. Admin: More -> supplier formats, tabs and counts, search, detail with vendor and sample fields, approve, request changes (blocked without a reason, works with one, and the vendor sees the admin note), suspend/reactivate, add and turn off a moderation rule. Import report: RESULT chips with correct per-row lists (new/duplicate/rejected/pending review/updated/unchanged), Excel/CSV/JSON downloads on vendor and admin screens. Admin gateway search (vendor/supplier keys, flagged chip), job detail report, and Undo this merge (asks for the password, then rolls back). Regression screens render. Found 1 data issue and several minor UI/UX issues. No deprecated Expo packages in the files reviewed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "catalogue_jobs._write (routes/catalogue_jobs.py:639) -> /records and /report", "issue": "Rows rejected by validation in supplier-format (CSV) imports lose their Product Name and Supplier SKU. In the test, CSV row 5 ('Broken price', SKU-5) shows as 'Row 5 · —' in the UI, and the CSV/XLSX report has blank SKU and name. Findings also say 'Record 5 None: ...'. _record() gets body=None and a raw_name taken from the untransformed row, which has no 'name' key in supplier formats. Fix: fill name/sku from the mapped supplier columns when validation fails."},
+      {"endpoint": "supplier format detection (samples)", "issue": "Header 'MRP Rs' is not suggested for MRP. 'Barcode' is suggested as Supplier Product ID with low confidence, and the Barcode target is left unmapped. The user can fix both by hand (verified)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/supplier-formats Moderation rules > Add a rule", "issue": "The kind/action chip row (Keyword, Photo, Send for review, Reject) is flexDirection row with no wrap, so the 'Reject' chip runs off-screen at 390px (only 'Re' shows). Add flexWrap:'wrap'.", "testID": "asf-rule-value", "priority": "MEDIUM"},
+      {"component": "vendor/json-import list", "issue": "'No imports yet.' shows while the job list is still loading (jobs=[] at first, no loading state). It is replaced about 1s later. Add a loading indicator.", "testID": "jsonimp-formats", "priority": "LOW"},
+      {"component": "Import details (vendor json-import + admin json-gateway)", "issue": "The pre-run line 'Records 7 · new 6 · update 0 · unchanged 0 · rejected 1' contradicts the final RESULT chips 'New 3 · Rejected 2 · Duplicate 1 · Pending review 1' right below it. Label it as the pre-check estimate or hide it once the job is completed.", "testID": "import-report", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Import report", "issues": ["The findings bullet list sits directly under the DOWNLOAD REPORT buttons with no heading or top margin, so the text touches the buttons.", "Result chips are minHeight 36 and admin tab chips 40, below the 44pt touch target."]},
+      {"screen": "admin/json-gateway", "issues": ["Rollback without a password returns 'Re-enter your own admin password to approve', and the field placeholder says '(to approve)'. Both are confusing when undoing a merge.", "The password is only checked after the confirm dialog. The header still says 'JSON verification gateway' although CSV/Excel imports are listed."]},
+      {"screen": "admin/supplier-formats detail", "issues": ["Suspend/Disable are offered on formats that were never approved (pending approval)."]},
+      {"screen": "vendor/dashboard", "issues": ["The 'Bulk import · supplier formats · reports' row (vendor-imports-open) is only in the Products tab when the vendor has at least 1 product. A new vendor with 0 products has no direct link; the only route is Restore from backup -> Import card."]},
+      {"screen": "vendor/catalogue-backup", "issues": ["The 'Import a catalogue file' card (catalogue-open-gateway) is tappable but has no chevron or button, so it doesn't look tappable."]}
+    ],
+    "react_native_issues": [
+      {"component": "supplier-format-editor confirm button", "issue": "TouchableOpacity sf-confirm-* is nested inside the sf-map-* TouchableOpacity (nested buttons on web; on native the press may also be treated as the row press). Reference: /app/frontend/src/supplier-format-editor.tsx:105-116"},
+      {"component": "missing testIDs", "issue": "No testID on the moderation rule 'Turn off' buttons and kind/action chips (/app/frontend/app/admin/supplier-formats.tsx:133-144), the editor mapping options and 'Required in every row' toggle (/app/frontend/src/supplier-format-editor.tsx:120-131), the report 'Show more' button (/app/frontend/src/import-report.tsx:72), or gateway 'Load more' and 'clear' (/app/frontend/app/admin/json-gateway.tsx:112,121)."}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/ui_seed_iter140_supplier_formats.py"],
+  "action_items": [
+    "Keep the mapped Product Name and Supplier SKU on validation-rejected rows in supplier-format imports (catalogue_jobs.py:639 _record(job, i, None, ...)), so reports identify the row.",
+    "Add flexWrap to the moderation-rule chip row so the 'Reject' chip shows at 390px.",
+    "Show a loading state before 'No imports yet.' in vendor/json-import.",
+    "Relabel or hide the pre-check 'Records … new … update …' counts on completed jobs, since they contradict the RESULT chips.",
+    "Add spacing or a heading between the DOWNLOAD REPORT buttons and the findings list.",
+    "Fix rollback copy: the password error and placeholder say 'approve'.",
+    "Add testIDs to rule Turn off / chips, editor options, Show more / Load more.",
+    "Optional: improve detection for 'MRP Rs'-style headers and map a Barcode column to the barcode target; add the import link to the empty vendor dashboard."
+  ],
+  "critical_code_review_comments": [
+    "supplier-format-editor nests a TouchableOpacity (confirm) inside another TouchableOpacity (row header).",
+    "admin/supplier-formats confirmDecide always shows a confirm dialog even when a required reason is missing; the server then rejects it. A client-side check would save a round trip.",
+    "No deprecated Expo packages (expo-av / expo-barcode-scanner / expo-background-fetch) in the files reviewed; SafeAreaView comes from react-native-safe-area-context."
+  ],
+  "updated_files": ["/app/backend/tests/ui_seed_iter140_supplier_formats.py (new test helper only)"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100% of requested flows work; 1 data-quality issue + minor UI issues"},
+  "seed_data_creation": "Temporary TEST users t139-<run>-uiv/uia/uia2, 4 vendor formats + 1 created via UI, 2 moderation rules + 1 UI rule, 2 completed import jobs. All removed with 'python ui_seed_iter140_supplier_formats.py cleanup' (verified 0 left). Hash-chained audit rows were not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Seed: cd /app/backend/tests && python ui_seed_iter140_supplier_formats.py seed (writes /tmp/ui140_seed.json with tokens vtok/atok/ptok, pw, f1 approved, f2 draft, f3 pending, f4 draft, j1/j2 completed jobs). Clean up with '... cleanup'. Web auth: localStorage 'auth_token' = token, then reload. notify() uses window.alert/confirm on web, so accept dialogs. The editor file picker works with page.expect_file_chooser around sf-pick-sample. vendor-imports-open only exists in the vendor dashboard Products tab (vendor-tab-products) when the vendor has products.",
+  "rca_of_issue": "Validation-rejected rows have a blank name/SKU: in routes/catalogue_jobs.py _write(), rejected rows call _record(job, i, None, 'rejected', name=raw_name, ...). body=None means supplier_sku=None, and raw_name comes from the raw item's 'name' key, which supplier-format rows (e.g. 'Product Name' column) don't have. Repro: import a CSV through an approved format with a row whose price is 'abc'; check /records?status=rejected or the CSV report."
+}

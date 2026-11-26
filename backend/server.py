@@ -9770,6 +9770,14 @@ async def vendor_create_product(p: ProductCreate, vendor: Dict[str, Any] = Depen
         # keeps the public shop moderated.
         "is_published": False,
     }
+    # Nov 2026 — same moderation reference library as bulk imports
+    from core import moderation as _mod
+    _ms, _mr = await _mod.check(doc)
+    if _ms == "rejected":
+        raise HTTPException(status_code=400, detail="This product can't be listed: " + "; ".join(_mr)[:300])
+    if _ms == "flagged":
+        doc.update(review_status="pending", review_reason="moderation: " + "; ".join(_mr)[:300],
+                   review_requested_at=now_utc().isoformat())
     await db.products.insert_one(doc)
     doc.pop("_id", None)
     # Dec 2026 — Bust caches so admin listing (auto-poll every 15s) sees
@@ -9832,6 +9840,14 @@ async def vendor_update_product(product_id: str, payload: ProductUpdate, vendor:
     elif meaningful and not target.get("is_published"):
         update["review_status"] = "pending"
         update["review_fields"] = meaningful[:20]
+    if meaningful:                                   # Nov 2026 — moderation reference library
+        from core import moderation as _mod
+        _ms, _mr = await _mod.check({**target, **update})
+        if _ms == "rejected":
+            raise HTTPException(status_code=400, detail="This change can't be saved: " + "; ".join(_mr)[:300])
+        if _ms == "flagged":
+            update.update(is_published=False, review_status="pending", review_reason="moderation: " + "; ".join(_mr)[:300])
+            needs_review = needs_review or bool(target.get("is_published"))
     await db.products.update_one({"id": product_id}, {"$set": update})
     if needs_review:
         try:
@@ -11684,6 +11700,10 @@ app.include_router(chat_settings_router.router, prefix="/api")
 app.include_router(backup_router.router, prefix="/api")
 from routes import catalogue_jobs as catalogue_jobs_router  # noqa: E402
 app.include_router(catalogue_jobs_router.router, prefix="/api")
+from routes import supplier_formats as supplier_formats_router  # noqa: E402
+app.include_router(supplier_formats_router.router, prefix="/api")
+from routes import import_reports as import_reports_router  # noqa: E402
+app.include_router(import_reports_router.router, prefix="/api")
 app.include_router(delivery_router.router, prefix="/api")
 app.include_router(admin_passwords_router.router, prefix="/api")
 app.include_router(login_history_router.router, prefix="/api")
