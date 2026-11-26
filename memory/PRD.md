@@ -3274,3 +3274,6 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 
 ## Nov 2026 — Live backup 8.3 GB fix
 - Full backup excludes product_image_files (status separate_file); photos via scope "photos" parts (~400 MB raw each, GET /admin/backup/photos/plan). Old-chunk cleanup moved to background (first-tap 500). Audit index can no longer fail a request. Chunk writes retried. Reset can continue without backup (backup_skipped, audited reset.without_backup). Tests iter136 11/11.
+
+## Nov 2026 — Production storage RCA fix
+- Prod: 1,268 snapshots + GBs of backup chunks, job_id/snapshot_id indexes never built -> scans/timeouts/CPU 100%. Added POST /admin/backups/free-storage (Danger PIN: drops db_snapshot_chunks + backup_file_chunks, clears db_snapshots/backup_file_jobs, rebuilds indexes). Cleanups now background batched (core/space_reclaim.py, GET /admin/space-reclaim/{id}). Chunk docs use deterministic _id. Snapshot retention really deletes (auto 6). Photo parts 200 MB raw.

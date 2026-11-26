@@ -105,6 +105,10 @@ def test_4_second_pack_is_refused_while_one_runs():
         if st["status"] != "packing":
             break
     assert st["status"] == "cancelled", st
+    for _ in range(30):                       # bytes are freed in the background now
+        if MDB.backup_file_chunks.count_documents({"job_id": jid}) == 0:
+            break
+        time.sleep(1)
     assert MDB.backup_file_chunks.count_documents({"job_id": jid}) == 0
 
 
@@ -112,6 +116,10 @@ def test_5_purge_frees_every_cached_file():
     r = requests.delete(f"{BASE}/admin/backup/file/cache", headers=H, timeout=120)
     assert r.status_code == 200, r.text
     print("purged:", r.json())
+    for _ in range(60):
+        if MDB.backup_file_chunks.count_documents({}) == 0:
+            break
+        time.sleep(1)
     assert MDB.backup_file_chunks.count_documents({}) == 0
 
 

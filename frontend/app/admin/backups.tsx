@@ -45,6 +45,9 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
   // Restore modal
   const [restoreFor, setRestoreFor] = useState<Backup | null>(null);
   const [restorePin, setRestorePin] = useState("");
+  // Free backup storage (Danger PIN)
+  const [freeOpen, setFreeOpen] = useState(false);
+  const [freePin, setFreePin] = useState("");
   const isPin = (p: string) => /^[0-9]{6}$/.test(p);
 
   const load = useCallback(async () => {
@@ -78,6 +81,25 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
   // Nov-2026 — production had accumulated 1,160 auto snapshots because every
   // admin user-deletion used to take a full-database copy first. That is gone;
   // this reclaims the space those copies still occupy.
+  const onFreeStorage = async () => {
+    if (!isPin(freePin)) { Alert.alert("Danger PIN required", "Enter your 6-digit Danger PIN."); return; }
+    setBusy("free");
+    try {
+      const { data } = await api.post<{ snapshots_removed: number; backup_files_removed: number }>(
+        "/admin/backups/free-storage", { danger_pin: freePin },
+      );
+      setFreeOpen(false); setFreePin("");
+      await load();
+      Alert.alert(
+        "Backup storage freed",
+        `Removed ${data.snapshots_removed} old snapshot(s) and ${data.backup_files_removed} prepared backup file(s). ` +
+          "Your users, orders, wallets and photos were not touched. Download a fresh backup now.",
+      );
+    } catch (e) {
+      Alert.alert("Could not free storage", formatApiError(e));
+    } finally { setBusy(null); }
+  };
+
   const onPurgeOld = async () => {
     Alert.alert(
       "Clean up old snapshots?",
@@ -90,13 +112,16 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
           onPress: async () => {
             setBusy("purge");
             try {
-              const { data } = await api.post<{ snapshots_removed: number; chunks_removed: number }>(
+              const { data } = await api.post<{ snapshots_removed: number; already_running?: boolean }>(
                 "/admin/backups/purge-old?keep=10", {},
               );
               await load();
               Alert.alert(
-                "Clean-up done",
-                `Removed ${data.snapshots_removed} old snapshot${data.snapshots_removed === 1 ? "" : "s"}.`,
+                "Clean-up started",
+                data.already_running
+                  ? "A clean-up is already running — space is being freed in the background."
+                  : `Removed ${data.snapshots_removed} old snapshot${data.snapshots_removed === 1 ? "" : "s"}. ` +
+                    "Their stored data is freed in the background; the app stays usable.",
               );
             } catch (e) {
               Alert.alert("Clean-up failed", formatApiError(e));
@@ -236,6 +261,10 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
               : <Feather name="trash-2" size={14} color={colors.textMuted} />}
             <Text style={styles.purgeBtnText}>Clean up old snapshots</Text>
           </TouchableOpacity>
+          <TouchableOpacity onPress={() => setFreeOpen(true)} style={styles.purgeBtn} testID="backups-free-storage">
+            <Feather name="hard-drive" size={14} color="#B3261E" />
+            <Text style={[styles.purgeBtnText, { color: "#B3261E" }]}>Free backup storage (empties all snapshots)</Text>
+          </TouchableOpacity>
         </>
       )}
 
@@ -301,6 +330,36 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
       )}
       </>
       )}
+
+      {/* Free backup storage modal */}
+      <Modal visible={freeOpen} transparent animationType="slide" onRequestClose={() => setFreeOpen(false)}>
+        <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          <View style={styles.modalSheet} testID="free-storage-modal">
+            <Text style={styles.modalTitle}>Free backup storage</Text>
+            <Text style={styles.modalSub}>
+              Deletes ALL in-app snapshots and ALL prepared backup files in one step, then rebuilds their indexes.
+              Your live data (users, shops, orders, wallets, payouts, photos) is NOT touched. Snapshots that are
+              removed can&apos;t be restored afterwards — download a fresh backup file right after.
+            </Text>
+            <Text style={styles.fieldLabel}>6-digit Danger PIN</Text>
+            <TextInput
+              value={freePin}
+              onChangeText={(v) => setFreePin(v.replace(/[^0-9]/g, "").slice(0, 6))}
+              secureTextEntry keyboardType="number-pad" maxLength={6}
+              placeholder="••••••" placeholderTextColor={colors.textMuted}
+              style={styles.input} testID="free-storage-pin"
+            />
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 14 }}>
+              <TouchableOpacity onPress={() => { setFreeOpen(false); setFreePin(""); }} style={[styles.modalBtn, { backgroundColor: colors.surfaceMuted }]}>
+                <Text style={{ color: colors.textMain, fontWeight: "700" }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={onFreeStorage} disabled={busy === "free"} style={[styles.modalBtn, { backgroundColor: "#B3261E" }]} testID="free-storage-confirm">
+                {busy === "free" ? <ActivityIndicator color="#fff" /> : <Text style={{ color: "#fff", fontWeight: "800" }}>Free storage</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Manual snapshot modal */}
       <Modal visible={manualOpen} transparent animationType="slide" onRequestClose={() => setManualOpen(false)}>

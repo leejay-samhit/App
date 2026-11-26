@@ -457,6 +457,7 @@ NEVER_EXPORT = {
     "backup_file_jobs",
     "backup_restore_jobs",
     "backup_restore_chunks",
+    "space_reclaim_jobs",
     "security_events",
     "shop_layout_analytics",
     "gsmarena_brand_cache",
@@ -874,8 +875,9 @@ _PROGRESS_EVERY_SECONDS = 2.0
 
 
 async def _drop_job_chunks(job_id: str) -> int:
-    res = await db.backup_file_chunks.delete_many({"job_id": job_id})
-    return res.deleted_count
+    # Small seq ranges — one delete over a multi-GB file timed out on Atlas.
+    from core.space_reclaim import delete_by_seq
+    return await delete_by_seq("backup_file_chunks", {"job_id": job_id})
 
 
 async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: Dict[str, Any], password: str) -> None:
@@ -909,8 +911,13 @@ async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: 
         from core.backup_engine import _TRANSIENT
         for attempt in range(5):
             try:
-                await db.backup_file_chunks.update_one(
-                    {"job_id": job_id, "seq": seq}, {"$set": {"data": data}}, upsert=True)
+                # Deterministic _id: a retry after a timed-out-but-applied
+                # write is a harmless duplicate-key, and no secondary index
+                # is needed (production's job_id index never finished building).
+                await db.backup_file_chunks.insert_one(
+                    {"_id": f"{job_id}:{seq}", "job_id": job_id, "seq": seq, "data": data})
+                break
+            except DuplicateKeyError:
                 break
             except _TRANSIENT:
                 if attempt == 4:
@@ -1027,7 +1034,7 @@ async def _pack_backup_file(job_id: str, names: List[str], query_for, envelope: 
 
 PHOTO_COLLECTION = "product_image_files"
 #: Raw image bytes per photo part (the locked file is ~1.35× this: base64 + JSON).
-_PHOTO_PART_BYTES = 400 * 1024 * 1024
+_PHOTO_PART_BYTES = 200 * 1024 * 1024
 
 
 async def _release_chunks(job_ids: List[str]) -> None:
@@ -1166,7 +1173,7 @@ async def prepare_backup_file(
             {"id": busy["id"]},
             {"$set": {"status": "failed", "error": "packing stopped unexpectedly (server restart)"}},
         )
-        await _drop_job_chunks(busy["id"])
+        asyncio.create_task(_drop_job_chunks(busy["id"]))
 
     job_id = str(uuid.uuid4())
     envelope["backup_id"] = job_id
@@ -1267,8 +1274,8 @@ async def cancel_backup_file_job(
         {"id": job_id},
         {"$set": {"status": "cancelled", "finished_at": now_utc().isoformat()}},
     )
-    removed = await _drop_job_chunks(job_id)
-    return {"ok": True, "status": "cancelled", "chunks_discarded": removed}
+    asyncio.create_task(_drop_job_chunks(job_id))
+    return {"ok": True, "status": "cancelled"}
 
 
 @router.delete("/admin/backup/file/cache")
@@ -1281,19 +1288,31 @@ async def purge_backup_file_cache(
     contain is the live database itself. Production had accumulated gigabytes
     of them, which is what broke new backups.
     """
-    jobs = await db.backup_file_jobs.find(
-        {"status": {"$ne": "packing"}}, {"_id": 0, "id": 1},
-    ).to_list(5000)
+    # Nov 2026 — the bytes (gigabytes on production) are freed in the
+    # background in small batches; deleting them inline returned a 500.
+    from core import space_reclaim
+    running = await space_reclaim.active("backup_files")
+    if running:
+        return {"ok": True, "started": True, "reclaim_id": running["id"], "already_running": True}
+    jobs = await db.backup_file_jobs.find({"status": {"$ne": "packing"}}, {"_id": 0, "id": 1}).to_list(5000)
     ids = [j["id"] for j in jobs]
-    chunks = 0
     if ids:
-        chunks = (await db.backup_file_chunks.delete_many({"job_id": {"$in": ids}})).deleted_count
         await db.backup_file_jobs.delete_many({"id": {"$in": ids}})
     live = {j["id"] async for j in db.backup_file_jobs.find({}, {"_id": 0, "id": 1})}
-    orphans = [j for j in await db.backup_file_chunks.distinct("job_id") if j not in live]
-    if orphans:
-        chunks += (await db.backup_file_chunks.delete_many({"job_id": {"$in": orphans}})).deleted_count
-    return {"ok": True, "jobs_removed": len(ids), "chunks_removed": chunks}
+    # distinct on the indexed job_id is an index-only scan
+    targets = [("backup_file_chunks", {"job_id": j})
+               for j in await db.backup_file_chunks.distinct("job_id") if j not in live]
+    rid = await space_reclaim.start("backup_files", targets)
+    return {"ok": True, "started": True, "reclaim_id": rid, "jobs_removed": len(ids), "files_to_free": len(targets)}
+
+
+@router.get("/admin/space-reclaim/{rid}")
+async def space_reclaim_status(rid: str, _: Dict[str, Any] = Depends(require_admin_role("super_admin"))):
+    from core import space_reclaim
+    row = await space_reclaim.status(rid)
+    if not row:
+        raise HTTPException(status_code=404, detail="No such clean-up")
+    return row
 
 
 @router.get("/admin/backup/file/jobs/{job_id}/download")
@@ -1680,8 +1699,9 @@ async def restore_file_chunk(
             "error": "not a locked backup"}})
         raise HTTPException(status_code=422, detail="This is not a password-locked Slangcart backup. "
                             "Only locked backups (.slcbak) can be restored.")
-    await db.backup_restore_chunks.update_one(
-        {"upload_id": upload_id, "seq": seq}, {"$set": {"data": data, "len": len(data)}}, upsert=True)
+    await db.backup_restore_chunks.replace_one(
+        {"_id": f"{upload_id}:{seq}"},
+        {"upload_id": upload_id, "seq": seq, "data": data, "len": len(data)}, upsert=True)
     return {"ok": True, "seq": seq}
 
 

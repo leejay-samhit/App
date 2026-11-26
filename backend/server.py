@@ -7653,53 +7653,18 @@ async def _take_snapshot(kind: str = "auto", note: Optional[str] = None,
     }
     await db.db_snapshots.insert_one(doc.copy())
 
-    # Retention (Jun 2026) — snapshots now cover the WHOLE database including
-    # base64 product photos, so keeping 24 full copies could balloon storage.
-    # Old snapshots are RETIRED by flagging them `archived` — never hard-
-    # deleted by a startup-triggered background task. Reads already ignore
-    # archived snapshots; a real purge stays an explicit admin action.
-    for kinds, keep in (
-        (["auto"], BACKUP_AUTO_RETENTION),
-        (None, BACKUP_RETENTION),
-    ):
+    # Retention (Nov 2026, owner's choice): keep the newest
+    # BACKUP_AUTO_RETENTION automatic snapshots and BACKUP_RETENTION overall;
+    # older ones are removed and their chunks freed in small background
+    # batches. The old "flag as archived" approach never freed a byte and let
+    # production pile up 1,268 snapshots until every query on them timed out.
+    from core import space_reclaim
+    for kinds, keep in ((["auto"], BACKUP_AUTO_RETENTION), (None, BACKUP_RETENTION)):
         q = {"kind": {"$in": kinds}} if kinds else {}
-        q = {**q, "archived": {"$ne": True}}
-        extras = await db.db_snapshots.find(
-            q, {"_id": 0, "id": 1, "created_at": 1}
-        ).sort("created_at", -1).skip(keep).to_list(1000)
+        extras = await db.db_snapshots.find(q, {"_id": 0, "id": 1, "counts": 1}).sort("created_at", -1).skip(keep).to_list(1000)
         if extras:
-            stale = [e["id"] for e in extras]
-            await db.db_snapshots.update_many(
-                {"id": {"$in": stale}}, {"$set": {"archived": True}},
-            )
-    # Archived snapshots are kept restorable for a short grace window, then
-    # their chunk payloads are purged — WITHOUT this the chunks accumulate
-    # forever and fill the disk (this exact failure filled the sandbox DB
-    # volume at 100% and crash-looped mongod). These are the app's own backup
-    # copies, not user data; the retention purge IS the designed lifecycle.
-    grace_cutoff = (now_utc() - timedelta(days=3)).isoformat()
-    expired = await db.db_snapshots.find(
-        {"archived": True, "created_at": {"$lt": grace_cutoff}},
-        {"_id": 0, "id": 1},
-    ).to_list(500)
-    if expired:
-        expired_ids = [e["id"] for e in expired]
-        # Soft retirement only (Nov-2026): the scheduler must never hard-delete
-        # documents on a production pod. Chunks are flagged and ignored by the
-        # readers; the real removal happens from the explicit admin
-        # DELETE /admin/backups/{snap_id} action.
-        await db.db_snapshot_chunks.update_many(
-            {"snapshot_id": {"$in": expired_ids}}, {"$set": {"purged": True}},
-        )
-        await db.db_snapshots.update_many(
-            {"id": {"$in": expired_ids}}, {"$set": {"purged": True}},
-        )
-        # Jun-2027 (INFRA-001). Flagging alone never frees a byte: this
-        # environment still held 309 snapshots and 34,858 chunks (~3.3 GB),
-        # and every new auto-snapshot writes on top of that pile — which is
-        # what made the scheduled backup time out against Atlas. The
-        # scheduler deliberately does NOT delete on a live pod; the admin
-        # action POST /admin/backups/free-space reclaims retired chunks.
+            await db.db_snapshots.delete_many({"id": {"$in": [e["id"] for e in extras]}})
+            await space_reclaim.start("snapshot_retention", _snapshot_chunk_targets(extras))
     doc.pop("_id", None)
     return {"id": snap_id, "counts": counts, "created_at": doc["created_at"], "skipped": skipped}
 
@@ -7819,27 +7784,13 @@ async def _backup_scheduler():
             old = await db.backup_file_jobs.find(
                 {"created_at": {"$lt": cutoff}}, {"_id": 0, "id": 1},
             ).to_list(100)
+            from core.space_reclaim import delete_by_seq
             if old:
                 ids = [o["id"] for o in old]
-                # Soft retirement (Nov-2026) — a startup-registered background
-                # task must not hard-delete. Download/list endpoints skip
-                # expired jobs; the admin delete action still removes them.
-                await db.backup_file_jobs.update_many(
-                    {"id": {"$in": ids}}, {"$set": {"expired": True}},
-                )
-                # Jun 2027 — the BYTES are pure cache and used to be kept
-                # forever behind an `expired` flag. Production accumulated
-                # 1,752 four-megabyte chunks that way, which is what made a
-                # fresh full backup try to pack gigabytes of old backups.
-                # The job row stays as a tombstone; the payload goes.
-                await db.backup_file_chunks.delete_many({"job_id": {"$in": ids}})
-            # Orphans: chunks whose job row is long gone (old crashed packs).
-            live = {j["id"] async for j in db.backup_file_jobs.find({}, {"_id": 0, "id": 1})}
-            orphan_ids = await db.backup_file_chunks.distinct("job_id")
-            stale = [j for j in orphan_ids if j not in live]
-            if stale:
-                res = await db.backup_file_chunks.delete_many({"job_id": {"$in": stale}})
-                logging.info(f"backup housekeeping: dropped {res.deleted_count} orphan file chunks")
+                await db.backup_file_jobs.delete_many({"id": {"$in": ids}})
+                # The bytes are pure cache — freed a few chunks at a time.
+                for jid in ids:
+                    await delete_by_seq("backup_file_chunks", {"job_id": jid})
         except Exception as e:
             logging.warning(f"backup housekeeping failed: {e}")
         await asyncio.sleep(BACKUP_INTERVAL_SECONDS)
@@ -8098,13 +8049,72 @@ async def admin_restore_job_status(job_id: str, _: Dict[str, Any] = Depends(requ
 
 @api_router.delete("/admin/backups/{snap_id}")
 async def admin_delete_backup(snap_id: str, admin: Dict[str, Any] = Depends(require_admin_role("super_admin"))):
-    r = await db.db_snapshots.delete_one({"id": snap_id})
-    if r.deleted_count == 0:
+    snap = await db.db_snapshots.find_one({"id": snap_id}, {"_id": 0, "id": 1, "counts": 1})
+    if not snap:
         raise HTTPException(status_code=404, detail="Snapshot not found")
-    # Chunked snapshots keep their payload in a side collection.
-    await db.db_snapshot_chunks.delete_many({"snapshot_id": snap_id})
+    await db.db_snapshots.delete_one({"id": snap_id})
+    # Chunk payloads are freed in the background, a few at a time.
+    from core import space_reclaim
+    await space_reclaim.start("snapshots", _snapshot_chunk_targets([snap]))
     await _audit_log(admin, "backup.delete", "snapshot", snap_id)
     return {"ok": True}
+
+
+def _snapshot_chunk_targets(snaps: List[Dict[str, Any]]) -> List[Any]:
+    """(collection, filter) pairs that walk ix_snapchunk_lookup in seq order."""
+    out: List[Any] = []
+    for sn in snaps:
+        for coll in (sn.get("counts") or {}) or [None]:
+            base = {"snapshot_id": sn["id"]}
+            if coll:
+                base["collection"] = coll
+            out.append(("db_snapshot_chunks", base))
+        out.append(("db_snapshot_chunks", {"snapshot_id": sn["id"]}))   # anything left (legacy)
+    return out
+
+
+@api_router.post("/admin/backups/free-storage")
+async def admin_free_backup_storage(
+    payload: Dict[str, Any] = Body(...),
+    admin: Dict[str, Any] = Depends(require_admin_role("super_admin")),
+):
+    """Owner-approved one-tap recovery (Nov 2026): empty ALL snapshot copies
+    and ALL prepared backup files at once, then rebuild their lookup indexes.
+
+    Production held 1,268 snapshots and gigabytes of backup files with no
+    working index, so every targeted delete timed out. Dropping these two
+    cache collections is instant, touches no business data (users, orders,
+    wallets, photos are separate collections) and leaves empty, indexed
+    collections behind. Super-admin + Danger PIN, audited.
+    """
+    if not await get_danger_pin_hash():
+        raise HTTPException(status_code=400, detail="Danger PIN not set. Set it in Admin → Admin access.")
+    if not await verify_danger_pin(str(payload.get("danger_pin") or "")):
+        raise HTTPException(status_code=401, detail="Invalid Danger PIN")
+    if await db.backup_file_jobs.find_one({"status": {"$in": ["packing", "verifying"]}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="A backup is being packed — cancel it or wait, then try again.")
+    if await db.backup_restore_jobs.find_one({"status": "applying"}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="A restore is running — wait for it to finish.")
+    snaps = await db.db_snapshots.count_documents({})
+    files = await db.backup_file_jobs.count_documents({})
+    await db.space_reclaim_jobs.update_many({"status": "running"}, {"$set": {"status": "superseded"}})
+    await db.db_snapshot_chunks.drop()
+    await db.backup_file_chunks.drop()
+    await db.db_snapshots.delete_many({})
+    await db.backup_file_jobs.delete_many({})
+    index_errors = []
+    for coll, keys, name in (
+        ("db_snapshot_chunks", [("snapshot_id", 1), ("collection", 1), ("seq", 1)], "ix_snapchunk_lookup"),
+        ("backup_file_chunks", [("job_id", 1), ("seq", 1)], "ix_filechunk_lookup"),
+        ("backup_restore_chunks", [("upload_id", 1), ("seq", 1)], "ix_restorechunk_lookup"),
+    ):
+        try:
+            await db[coll].create_index(keys, name=name)
+        except Exception as e:
+            index_errors.append(f"{coll}: {e}")
+    await _audit_log(admin, "backup.free_storage", "system", "backups",
+                     {"snapshots_removed": snaps, "backup_files_removed": files})
+    return {"ok": True, "snapshots_removed": snaps, "backup_files_removed": files, "index_errors": index_errors}
 
 
 @api_router.post("/admin/backups/purge-old")
@@ -8114,39 +8124,32 @@ async def admin_purge_old_backups(
 ):
     """Reclaim space taken by the snapshot backlog.
 
-    Nov-2026 — until this release every admin user-deletion wrote a FULL
-    database snapshot first, so production accumulated 1,160 of them and the
-    chunk collection grew so large that even counting it timed out. That
-    behaviour is gone; this endpoint cleans up what it left behind. Explicit,
-    super-admin-only and never automatic. The newest `keep` snapshots are
-    always preserved.
+    Explicit, super-admin-only and never automatic. The newest `keep`
+    snapshots are always preserved. Nov 2026 — the old version deleted every
+    chunk inline; on production that ran past the socket timeout (HTTP 500)
+    and pinned the cluster CPU, so the chunk payloads are now freed in the
+    background in small batches (progress: GET /admin/space-reclaim/{id}).
     """
+    from core import space_reclaim
+    running = await space_reclaim.active("snapshots")
+    if running:
+        return {"ok": True, "started": True, "reclaim_id": running["id"], "already_running": True,
+                "snapshots_removed": 0}
     keep = max(1, min(int(keep or 10), 100))
-    survivors = await db.db_snapshots.find(
-        {}, {"_id": 0, "id": 1},
-    ).sort("created_at", -1).limit(keep).to_list(keep)
+    survivors = await db.db_snapshots.find({}, {"_id": 0, "id": 1}).sort("created_at", -1).limit(keep).to_list(keep)
     keep_ids = [s["id"] for s in survivors]
-    stale = await db.db_snapshots.find(
-        {"id": {"$nin": keep_ids}}, {"_id": 0, "id": 1},
-    ).to_list(5000)
-    removed_chunks = 0
-    for s in stale:
-        res = await db.db_snapshot_chunks.delete_many({"snapshot_id": s["id"]})
-        removed_chunks += res.deleted_count
-    removed = await db.db_snapshots.delete_many({"id": {"$nin": keep_ids}})
-    # Chunks whose parent snapshot no longer exists at all (older bugs).
-    all_ids = [s["id"] async for s in db.db_snapshots.find({}, {"_id": 0, "id": 1})]
-    orphans = await db.db_snapshot_chunks.delete_many({"snapshot_id": {"$nin": all_ids}})
+    stale = await db.db_snapshots.find({"id": {"$nin": keep_ids}}, {"_id": 0, "id": 1, "counts": 1}).to_list(5000)
+    if stale:
+        await db.db_snapshots.delete_many({"id": {"$in": [s["id"] for s in stale]}})
+    live = set(keep_ids)
+    stale_ids = {s["id"] for s in stale}
+    orphans = [{"id": sid} for sid in await db.db_snapshot_chunks.distinct("snapshot_id")
+               if sid not in live and sid not in stale_ids]
+    rid = await space_reclaim.start("snapshots", _snapshot_chunk_targets(stale + orphans))
     await _audit_log(admin, "backup.purge_old", "snapshot", "bulk", {
-        "kept": keep, "snapshots_removed": removed.deleted_count,
-        "chunks_removed": removed_chunks + orphans.deleted_count,
-    })
-    return {
-        "ok": True,
-        "kept": keep,
-        "snapshots_removed": removed.deleted_count,
-        "chunks_removed": removed_chunks + orphans.deleted_count,
-    }
+        "kept": keep, "snapshots_removed": len(stale), "orphan_snapshots": len(orphans), "reclaim_id": rid})
+    return {"ok": True, "started": True, "reclaim_id": rid, "kept": keep,
+            "snapshots_removed": len(stale), "orphans": len(orphans)}
 
 
 @api_router.get("/admin/changes")
@@ -8267,6 +8270,9 @@ async def _background_init():
             )
             await db.backup_file_chunks.create_index(
                 [("job_id", 1), ("seq", 1)], name="ix_filechunk_lookup",
+            )
+            await db.backup_restore_chunks.create_index(
+                [("upload_id", 1), ("seq", 1)], name="ix_restorechunk_lookup",
             )
             await db.db_snapshots.create_index("created_at")
             await db.deleted_user_archives.create_index("user_id")

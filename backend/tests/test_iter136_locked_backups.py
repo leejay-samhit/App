@@ -193,3 +193,33 @@ def test_reset_without_backup_needs_explicit_skip():
     r = requests.post(f"{API}/admin/system/account-reset", headers=S["h"], json={**body, "backup_skipped": True}, timeout=60)
     assert r.status_code == 200, r.text
     assert MDB.audit_logs.find_one({"action": "reset.without_backup"}, sort=[("_id", -1)])
+
+
+def test_free_storage_empties_backup_copies_only():
+    users_before = MDB.users.count_documents({})
+    MDB.backup_file_chunks.insert_one({"job_id": f"fs-{RUN}", "seq": 0, "data": b"x"})
+    MDB.db_snapshot_chunks.insert_one({"snapshot_id": f"fs-{RUN}", "collection": "users", "seq": 0, "rows": []})
+    assert requests.post(f"{API}/admin/backups/free-storage", headers=S["h"], json={"danger_pin": "000000"}, timeout=60).status_code == 401
+    r = requests.post(f"{API}/admin/backups/free-storage", headers=S["h"], json={"danger_pin": PIN}, timeout=120)
+    assert r.status_code == 200, r.text
+    assert r.json()["index_errors"] == []
+    assert MDB.backup_file_chunks.count_documents({}) == 0 and MDB.db_snapshot_chunks.count_documents({}) == 0
+    assert MDB.db_snapshots.count_documents({}) == 0
+    assert "ix_filechunk_lookup" in MDB.backup_file_chunks.index_information()
+    assert "ix_snapchunk_lookup" in MDB.db_snapshot_chunks.index_information()
+    assert MDB.users.count_documents({}) == users_before
+    # retention: only the newest 6 automatic snapshots are kept, for real
+    MDB.db_snapshots.insert_many([{"id": f"auto-{RUN}-{i}", "kind": "auto", "counts": {"users": 0},
+                                   "created_at": f"2020-01-0{i + 1}T00:00:00+00:00"} for i in range(8)])
+    MDB.db_snapshot_chunks.insert_many([{"snapshot_id": f"auto-{RUN}-{i}", "collection": "users", "seq": 0, "rows": []}
+                                        for i in range(8)])
+    r = requests.post(f"{API}/admin/backups", headers=S["h"], json={"note": "retention test"}, timeout=180)
+    assert r.status_code == 200, r.text
+    assert MDB.db_snapshots.count_documents({"kind": "auto"}) == 6
+    for _ in range(30):
+        if MDB.db_snapshot_chunks.count_documents({"snapshot_id": {"$in": [f"auto-{RUN}-0", f"auto-{RUN}-1"]}}) == 0:
+            break
+        time.sleep(1)
+    assert MDB.db_snapshot_chunks.count_documents({"snapshot_id": {"$in": [f"auto-{RUN}-0", f"auto-{RUN}-1"]}}) == 0
+    MDB.db_snapshot_chunks.delete_many({"snapshot_id": {"$regex": f"^auto-{RUN}"}})
+    MDB.db_snapshots.delete_many({"id": {"$regex": f"^auto-{RUN}"}})

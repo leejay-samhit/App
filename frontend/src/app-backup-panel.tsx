@@ -100,7 +100,10 @@ export function AppBackupPanel() {
     try {
       const { data } = await api.delete<any>("/admin/backup/file/cache");
       setResult(
-        `🧹 Cleared ${data.jobs_removed} prepared file(s) and ${data.chunks_removed} stored pieces from the server.`,
+        data.already_running
+          ? "🧹 A clean-up is already running on the server — space is being freed in the background."
+          : `🧹 Clean-up started: ${data.files_to_free} stored file(s) are being freed in the background. ` +
+            "The app stays usable; this can take several minutes on a big database.",
       );
       loadManifest();
     } catch (e) {
