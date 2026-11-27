@@ -18,7 +18,8 @@ from typing import Any, Dict, Iterator, List, Optional
 
 MAX_FILE_BYTES = 100 * 1024 * 1024
 MAX_DEPTH = 12
-MAX_STRING = 200_000            # embedded data: photos are allowed, bigger isn't
+MAX_STRING = 200_000            # ordinary text values
+MAX_DATA_URI = 7_200_000        # data:image/...;base64 of a 5 MB photo (≈ 4/3 × 5 MB + header)
 MAX_RECORDS = 100_000
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 
@@ -67,7 +68,10 @@ def structure_scan(events: Iterator) -> Dict[str, Any]:
             if depth == 1 and not is_array:              # root-level scalar → header
                 header[prefix] = value if event != "number" else (int(value) if float(value).is_integer() else float(value))
             if event == "string" and len(value) > MAX_STRING:
-                long_strings += 1
+                # embedded photos (data:image/...;base64) may be up to the photo
+                # limit; core.catalogue_images decodes and validates them later
+                if not (value[:11].lower() == "data:image/" and len(value) <= MAX_DATA_URI):
+                    long_strings += 1
     for k, n in unsafe_keys.items():
         sev = "critical" if k.startswith("$") else "high"
         code = "mongo_operator_key" if k.startswith("$") else "prototype_pollution_key"

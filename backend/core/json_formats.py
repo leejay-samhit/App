@@ -124,7 +124,7 @@ def items_path(fmt: Dict[str, Any]) -> Optional[str]:
     return fmt.get("items_path")
 
 
-def adapt(fmt: Dict[str, Any], rec: Any) -> Dict[str, Any]:
+def _adapt(fmt: Dict[str, Any], rec: Any) -> Dict[str, Any]:
     """Raw record → {internal, errors, warnings, migrations} (canonical model)."""
     if fmt.get("kind") == "supplier_v2":                 # Supplier Format Setup (JSON / CSV / Excel)
         from core import supplier_formats as sf
@@ -177,3 +177,21 @@ def header_of(doc: Any) -> Tuple[Dict[str, Any], bool, List[Any]]:
     head = {k: v for k, v in doc.items() if not isinstance(v, (dict, list))}
     head["_keys"] = list(doc.keys())
     return head, False, []
+
+
+def adapt(fmt: Dict[str, Any], rec: Any) -> Dict[str, Any]:
+    """Adapter + identity guarantee. Records with no catalogue ID, SKU or
+    barcode (e.g. Jio-style v1 files) get a deterministic vendor-scoped
+    identity from exact name + brand, so importing the same file again matches
+    the products it created instead of making copies. Existing products are
+    never merged on this identity alone (see catalogue_jobs: possible duplicate
+    → manual review)."""
+    res = _adapt(fmt, rec)
+    body = res.get("internal")
+    if body and not res["errors"] and not (body.get("catalogue_id") or body.get("sku") or body.get("barcode")):
+        import hashlib
+        import re as _re
+        norm = lambda v: _re.sub(r"\s+", " ", str(v or "").strip().lower())
+        body["catalogue_id"] = "nm_" + hashlib.sha256(f"{norm(body.get('name'))}|{norm(body.get('brand'))}".encode()).hexdigest()[:24]
+        res["derived_identity"] = True
+    return res

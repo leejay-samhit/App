@@ -65,16 +65,101 @@ async def _rows(job: Dict[str, Any]) -> AsyncIterator[Dict[str, Any]]:
         yield _row(job, r)
 
 
+IMG_COLS = ["Product ID", "Product Name", "Image references", "Stored images", "Delivery-ready images", "Failed images",
+            "Pending download", "Failure reason"]
+_REF = re.compile(r"^/api/img/([0-9a-f]{40}\.[a-z0-9]{2,5})$")
+
+
+def _explain(job: Dict[str, Any]) -> str:
+    f = (job.get("findings") or [{}])
+    top = next((x for x in f if x.get("severity") in ("critical", "high")), f[0] if f else {})
+    return (f"No product rows were processed — import status: {job['status'].replace('_', ' ')}"
+            + (f"; reason: {top.get('code')} — {top.get('message')}" if top.get("code") else "")
+            + (f"; error: {job.get('error')}" if job.get("error") else ""))
+
+
+def _summary(job: Dict[str, Any], n_rows: int) -> List[List[Any]]:
+    p, fmt, risk = job.get("progress") or {}, job.get("format") or {}, job.get("risk") or {}
+    rows = [["Import ID", job["id"]], ["Filename", job.get("filename")], ["Supplier", fmt.get("supplier") or "Slangcart"],
+            ["Format", fmt.get("id")], ["Version", fmt.get("schema_version")], ["Upload date", job.get("uploaded_at") or job.get("created_at")],
+            ["Mode", job.get("mode")], ["Status", job.get("status")], ["Approvals", len(job.get("approvals") or [])],
+            ["Security classification", f"{job.get('structure_score')}% · risk {risk.get('level')}"],
+            ["Total records", (job.get("counts") or {}).get("total", n_rows)], ["New products", p.get("new", 0)],
+            ["Updated products", p.get("updated", 0)], ["Unchanged products", p.get("unchanged", 0)],
+            ["Rejected products", p.get("rejected", 0)], ["Duplicate rows", p.get("duplicate", 0)],
+            ["Pending review", p.get("pending_review", 0)], ["Failed (retryable)", p.get("error", 0)], ["Rows in this report", n_rows]]
+    if not n_rows:
+        rows.append(["Note", _explain(job)])
+    return rows
+
+
+async def _image_rows(job: Dict[str, Any]) -> List[List[Any]]:
+    """Each image verified on its own — a product with 12 references is not
+    reported as 12 working photos unless 12 stored files exist."""
+    pids = await db.product_import_records.distinct("product_id", {"job_id": job["id"], "action": {"$in": ["created", "updated"]}})
+    out: List[List[Any]] = []
+    for i in range(0, len(pids), 500):
+        prods = await db.products.find({"id": {"$in": pids[i:i + 500]}}, {"_id": 0, "id": 1, "name": 1, "image_url": 1, "image": 1,
+                                                                        "images": 1, "image_import_status": 1}).to_list(None)
+        refs = {p["id"]: [r for r in ([p.get("image_url") or p.get("image")] + list(p.get("images") or [])) if isinstance(r, str) and r] for p in prods}
+        keys = {m.group(1) for rs in refs.values() for r in rs for m in [_REF.match(r)] if m}
+        stored = {d["_id"]: d.get("bytes", 0) async for d in db.product_image_files.find({"_id": {"$in": list(keys)}}, {"_id": 1, "bytes": 1})}
+        for p in prods:
+            rs = list(dict.fromkeys(refs[p["id"]]))
+            ok = fail = pend = 0
+            why: List[str] = []
+            for r in rs:
+                m = _REF.match(r)
+                if m:
+                    if stored.get(m.group(1), 0) > 0:
+                        ok += 1
+                    else:
+                        fail += 1; why.append("stored file missing")
+                elif r.startswith(("http://", "https://")):
+                    pend += 1
+                elif r.startswith("data:image/"):
+                    fail += 1; why.append("photo still inline (not stored)")
+                else:
+                    fail += 1; why.append(f"invalid reference '{r[:30]}'")
+            if pend and p.get("image_import_status") == "failed":
+                fail, pend = fail + pend, 0
+                why.append("download failed")
+            out.append([p["id"], p.get("name"), len(rs), ok, ok, fail, pend, "; ".join(dict.fromkeys(why)) or ("no photo" if not rs else "")])
+    return out
+
+
+async def _mapping_rows(job: Dict[str, Any]) -> List[List[Any]]:
+    fid = (job.get("format") or {}).get("id") or ""
+    m = re.fullmatch(r"(sf_[0-9a-f]{12})@v(\d+)", fid)
+    if m:
+        v = await db.supplier_format_versions.find_one({"format_id": m.group(1), "version": int(m.group(2))}, {"_id": 0, "mapping": 1, "mandatory": 1})
+        return [[src, dst, sf.TARGETS[dst][1], "required" if dst in (v.get("mandatory") or []) else "optional", ""]
+                for dst, src in ((v or {}).get("mapping") or {}).items()]
+    if fid.startswith("slangcart"):
+        return [["(whole product object)", "Slangcart product", f"built-in adapter {fid} → canonical model", "ok",
+                 "image_url / images data URIs are stored as permanent photos"]]
+    return [["—", "—", "—", "no format", _explain(job) if job["status"] != "completed" else ""]]
+
+
 async def _report(job: Dict[str, Any], fmt: str, actor: Dict[str, Any]):
-    if job["status"] not in ("completed", "rolled_back", "failed"):
-        raise HTTPException(status_code=409, detail="The report is ready once the import has run")
+    if job["status"] in ("uploading", "scanning", "queued", "processing"):
+        raise HTTPException(status_code=409, detail="The report is ready once the file has been checked")
+    if fmt not in ("csv", "xlsx", "json"):
+        raise HTTPException(status_code=400, detail="format must be csv, xlsx or json")
     await _backup_audit("json.report_downloaded", actor, job["id"], {"vendor_id": job["vendor_id"], "format": fmt})
     await db.catalogue_import_jobs.update_one({"id": job["id"]}, {"$push": {"history": {
         "at": now_utc().isoformat(), "event": "report_downloaded", "by": actor["id"], "role": actor.get("role"), "format": fmt}}})
     base = f"import-{job['id'][:8]}-report"
+    n_rows = await db.product_import_records.count_documents({"job_id": job["id"]})
+    summary = _summary(job, n_rows)
     if fmt == "json":
+        images, mapping = await _image_rows(job), await _mapping_rows(job)
+
         async def gen():
-            yield '{"import_id": %s, "summary": %s, "records": [' % (json.dumps(job["id"]), json.dumps(job.get("progress") or {}))
+            yield '{"import_id": %s, "summary": %s, "images": %s, "mapping": %s, "records": [' % (
+                json.dumps(job["id"]), json.dumps(dict((k, v) for k, v in summary), default=str),
+                json.dumps([dict(zip(IMG_COLS, r)) for r in images], default=str),
+                json.dumps([dict(zip(["source", "destination", "transformation", "status", "warning"], r)) for r in mapping], default=str))
             first = True
             async for row in _rows(job):
                 yield ("" if first else ",") + json.dumps(row, default=str, ensure_ascii=False)
@@ -86,6 +171,10 @@ async def _report(job: Dict[str, Any], fmt: str, actor: Dict[str, Any]):
         async def gen():
             buf = io.StringIO()
             w = csv.writer(buf)
+            if not n_rows:
+                for r in summary:
+                    w.writerow([sf.safe_cell(str(c)) for c in r])
+                w.writerow([])
             w.writerow([h for _, h in COLUMNS])
             yield "\ufeff" + buf.getvalue()
             async for row in _rows(job):
@@ -94,19 +183,30 @@ async def _report(job: Dict[str, Any], fmt: str, actor: Dict[str, Any]):
                 yield buf.getvalue()
         return StreamingResponse(gen(), media_type="text/csv",
                                  headers={"Content-Disposition": f'attachment; filename="{base}.csv"'})
-    if fmt == "xlsx":
-        import openpyxl
-        wb = openpyxl.Workbook(write_only=True)
-        ws = wb.create_sheet("Import report")
-        ws.append([h for _, h in COLUMNS])
-        async for row in _rows(job):
-            ws.append([sf.safe_cell(row[k]) for k, _ in COLUMNS])
-        fd, path = tempfile.mkstemp(prefix="slc-report-", suffix=".xlsx")
-        os.close(fd)
-        wb.save(path)
-        return FileResponse(path, filename=f"{base}.xlsx", background=BackgroundTask(os.remove, path),
-                            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    raise HTTPException(status_code=400, detail="format must be csv, xlsx or json")
+    import openpyxl
+    wb = openpyxl.Workbook(write_only=True)
+    ws = wb.create_sheet("Summary")
+    for r in summary:
+        ws.append([sf.safe_cell(c) for c in r])
+    ws = wb.create_sheet("Products")
+    ws.append([h for _, h in COLUMNS])
+    async for row in _rows(job):
+        ws.append([sf.safe_cell(row[k]) for k, _ in COLUMNS])
+    if not n_rows:
+        ws.append([_explain(job)])
+    ws = wb.create_sheet("Images")
+    ws.append(IMG_COLS)
+    for r in await _image_rows(job):
+        ws.append([sf.safe_cell(c) for c in r])
+    ws = wb.create_sheet("Mapping")
+    ws.append(["Source field", "Destination field", "Transformation", "Status", "Warning"])
+    for r in await _mapping_rows(job):
+        ws.append([sf.safe_cell(c) for c in r])
+    fd, path = tempfile.mkstemp(prefix="slc-report-", suffix=".xlsx")
+    os.close(fd)
+    wb.save(path)
+    return FileResponse(path, filename=f"{base}.xlsx", background=BackgroundTask(os.remove, path),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @router.get("/vendor/me/catalogue/jobs/{job_id}/report")

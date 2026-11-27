@@ -3288,3 +3288,6 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 
 ## Nov 2026 — Supplier Format Management & Import Reporting
 - core/supplier_formats.py, core/moderation.py, routes/supplier_formats.py, routes/import_reports.py; catalogue_jobs extended (CSV/XLSX, per-row outcomes, merge rollback, retry). UI: vendor/supplier-formats, admin/supplier-formats, src/import-report.tsx, json-import + json-gateway extended. Report memory/SUPPLIER_FORMATS_REPORT_2026-11.md. Tests iter139 (11) + iter138 (12) pass. NOT deployed. Separate web project not in workspace.
+
+## 26 Nov 2026 — P0 containment + catalogue stabilisation
+- Jio v1 fix (data-URI limit, Slangcart format precedence, v1 object records), self /api/img links → relative, name+brand identity, source_hash preview, duplicate_file finding, typed mapping, reports with Summary/Products/Images/Mapping. scripts/secret_scan.py, .env.example files. Report memory/P0_CATALOGUE_REPORT_2026-11-26.md. Tests iter140 (7) + iter139 + iter138 pass. NOT deployed. Pending: Colab .ipynb, approvals (JWT/admin rotation, ALLOW_MOCK_PAYMENTS=false in prod, repo private, keystore reset), prod photo repair plan, security round 2.

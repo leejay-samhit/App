@@ -79,6 +79,16 @@ async def _store_sample(payload: Dict[str, Any], actor: Dict[str, Any], owner_ve
         ftype = sf.sniff(data[:4096], len(data))
     except sf.SupplierFileError as e:
         raise HTTPException(status_code=400, detail=e.message)
+    if ftype == "json":
+        import json as _json
+        from core import catalogue as _cat
+        try:
+            head = _json.loads(data)
+        except Exception:
+            head = None
+        if isinstance(head, dict) and str(head.get("format") or "").startswith(("slangcart", _cat.FORMAT)):
+            raise HTTPException(status_code=400, detail="This is a Slangcart catalogue file — import it directly from Catalogue import. "
+                                                        "Supplier formats are only for files from other suppliers.")
     analysis = _analyse(data, ftype)
     name = os.path.basename(str(payload.get("filename") or f"sample.{ftype}"))[:120]
     doc = {"id": str(uuid.uuid4()), "owner_vendor_id": owner_vendor_id, "uploaded_by": actor["id"], "filename": name,
@@ -168,7 +178,7 @@ def _build_version(fmt: Dict[str, Any], payload: Dict[str, Any], sample: Dict[st
                    actor: Dict[str, Any]) -> Dict[str, Any]:
     try:
         mapping, mand = sf.validate_mapping(payload.get("mapping") or {}, payload.get("mandatory") or [],
-                                            [f["path"] for f in sample["fields"]])
+                                            [f["path"] for f in sample["fields"]], {f["path"]: f["kind"] for f in sample["fields"]})
     except sf.SupplierFileError as e:
         raise HTTPException(status_code=400, detail=e.message)
     v = {"format_id": fmt["id"], "vendor_id": fmt["vendor_id"], "supplier_name": fmt["supplier_name"], "version": n,

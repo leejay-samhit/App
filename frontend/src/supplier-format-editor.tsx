@@ -120,16 +120,23 @@ export function SupplierFormatEditor({ base, formatId, admin, onSaved, onCancel 
                   <View style={s.options}>
                     {[{ path: "" }, ...fields].map((f: any) => (
                       <TouchableOpacity key={f.path || "_none"} onPress={() => {
-                        setMapping((m) => { const n = { ...m }; if (f.path) n[t.key] = f.path; else delete n[t.key]; return n; });
+                        const owner = f.path ? Object.keys(mapping).find((k) => k !== t.key && mapping[k] === f.path) : undefined;
+                        if (owner) notify("Moved", `'${f.path}' now fills ${fieldLabel(t.key)} instead of ${fieldLabel(owner)} — a column can feed only one field.`);
+                        setMapping((m) => { const n = { ...m }; if (owner) delete n[owner]; if (f.path) n[t.key] = f.path; else delete n[t.key]; return n; });
                         setUnconfirmed((u) => { const n = new Set(u); n.delete(t.key); return n; }); setOpenKey(null);
                       }} style={s.option} testID={`sf-opt-${t.key}-${f.path || "none"}`}>
                         <Text style={[s.optText, src === f.path && { color: colors.primary, fontWeight: "800" }]} numberOfLines={1}>
                           {f.path ? `${f.path}  ·  ${f.kind}${f.example ? `  ·  e.g. ${f.example}` : ""}` : "Not mapped"}
                         </Text>
+                        {f.path && Object.keys(mapping).some((k) => k !== t.key && mapping[k] === f.path) ? (
+                          <Text style={[s.optText, { color: colors.textMuted, fontSize: 11.5 }]}>
+                            used by {fieldLabel(Object.keys(mapping).find((k) => k !== t.key && mapping[k] === f.path) as string)}
+                          </Text>
+                        ) : null}
                       </TouchableOpacity>
                     ))}
                     {!t.core_mandatory ? (
-                      <TouchableOpacity onPress={() => setMandatory((m) => { const n = new Set(m); n.has(t.key) ? n.delete(t.key) : n.add(t.key); return n; })} style={s.option} testID={`sf-required-${t.key}`}>
+                      <TouchableOpacity onPress={() => setMandatory((m) => { const n = new Set(m); if (n.has(t.key)) n.delete(t.key); else n.add(t.key); return n; })} style={s.option} testID={`sf-required-${t.key}`}>
                         <Text style={s.optText}>{mandatory.has(t.key) ? "☑" : "☐"} Required in every row</Text>
                       </TouchableOpacity>
                     ) : null}

@@ -238,6 +238,12 @@ async def _verify(job: Dict[str, Any]) -> None:
             except jf.FormatError as e:
                 findings.append(js.finding("critical", e.code, e.message))
         timings["format_detection_s"] = round(time.monotonic() - t0 - sum(timings.values()), 2)
+        if job.get("duplicate_of"):
+            prev = await db.catalogue_import_jobs.find_one({"id": job["duplicate_of"]}, {"_id": 0, "status": 1, "created_at": 1})
+            if prev:
+                findings.append(js.finding("low", "duplicate_file",
+                    f"The same file (identical SHA-256) was uploaded before as import {job['duplicate_of'][:8]} "
+                    f"({prev['status'].replace('_', ' ')}). Products already imported are matched and shown as unchanged — no copies are created."))
 
         counts = {"total": 0, "valid": 0, "new": 0, "update": 0, "unchanged": 0, "rejected": 0}
         errors: List[Dict[str, Any]] = []
@@ -249,8 +255,20 @@ async def _verify(job: Dict[str, Any]) -> None:
 
             async def _flush() -> None:
                 cids = [b[1]["internal"].get("catalogue_id") for b in batch if b[1]["internal"].get("catalogue_id")]
-                existing = {r["catalogue_id"]: r.get("import_hash") async for r in db.products.find(
-                    {"vendor_id": job["vendor_id"], "catalogue_id": {"$in": cids}}, {"_id": 0, "catalogue_id": 1, "import_hash": 1})}
+                existing = {r["catalogue_id"]: r.get("source_hash") async for r in db.products.find(
+                    {"vendor_id": job["vendor_id"], "catalogue_id": {"$in": cids}}, {"_id": 0, "catalogue_id": 1, "source_hash": 1})}
+                from core.image_store import canonical_ref
+                keys = set()
+                for _, res in batch:
+                    b = res["internal"]
+                    for r in [b.get("image_url"), b.get("image")] + list(b.get("images") or []):
+                        r = canonical_ref(r) if isinstance(r, str) else None
+                        if r and r.startswith("/api/img/"):
+                            keys.add(r[len("/api/img/"):].split("?")[0])
+                if keys:
+                    have = set(await db.product_image_files.distinct("_id", {"_id": {"$in": list(keys)}}))
+                    counts["photos_referenced"] = counts.get("photos_referenced", 0) + len(keys)
+                    counts["photos_missing"] = counts.get("photos_missing", 0) + len(keys - have)
                 for idx, res in batch:
                     cid = res["internal"].get("catalogue_id")
                     h = _hash(res["internal"])
@@ -281,6 +299,8 @@ async def _verify(job: Dict[str, Any]) -> None:
                                            "errors": res["errors"][:3]})
                         continue
                     counts["valid"] += 1
+                    if res.get("derived_identity"):
+                        counts["no_identifier"] = counts.get("no_identifier", 0) + 1
                     batch.append((idx, res))
                     if len(batch) >= BATCH:
                         await _flush()
@@ -292,6 +312,15 @@ async def _verify(job: Dict[str, Any]) -> None:
             finally:
                 fh.close()
         timings["validation_scan_preview_s"] = round(time.monotonic() - t0 - sum(timings.values()), 2)
+        if counts.get("photos_missing"):
+            findings.append(js.finding("medium", "photo_files_missing",
+                f"{counts['photos_missing']} of {counts['photos_referenced']} photos point to Slangcart photo links whose files are not "
+                "stored here (e.g. a backup data file without its photo pack). Products import, but those photos will show as missing "
+                "in the report until the photo pack or the original photo links are imported."))
+        if counts.get("no_identifier"):
+            findings.append(js.finding("low", "no_identifier",
+                f"{counts['no_identifier']} products have no Supplier Product ID, SKU or barcode. They are identified by exact name + brand: "
+                "re-importing this file updates them, and an existing product with the same name is sent to manual review instead of being copied."))
         if job.get("duplicate_of"):
             findings.append(js.finding("low", "duplicate_submission", f"same file as import {job['duplicate_of'][:8]}"))
         if fmt and counts["valid"] == 0:
@@ -314,7 +343,8 @@ async def _verify(job: Dict[str, Any]) -> None:
             risk = js.summarise(findings)
             status, partial = "pending_admin_review", True
         update = {"status": status, "structure_score": score, "risk": risk, "findings": findings[:300],
-                  "format": ({k: fmt[k] for k in ("id", "name", "supplier", "schema_version", "adapter_version")} if fmt else None),
+                  "format": ({**{k: fmt[k] for k in ("id", "name", "supplier", "schema_version", "adapter_version")},
+                             "items_path": fmt.get("items_path")} if fmt else None),
                   "counts": counts, "record_errors": errors, "partial_accept": partial, "change_set_hash": change.hexdigest(),
                   "verify_timings": {**timings, "total_s": round(time.monotonic() - t0, 2)},
                   "verified_at": _now(), "updated_at": _now(), "lease_until": None}
@@ -364,6 +394,12 @@ async def _detect(path: str, scan: Dict[str, Any], file_type: str, vendor_id: st
     hits: List[Dict[str, Any]] = []
     if file_type == "json":
         b = jf._builtin_match(scan["header"], scan["is_array"], sample_at(root) if (scan["is_array"] or "products" in keys) else [])
+        if b and not scan["is_array"]:
+            # A file that declares the Slangcart catalogue format AND has the
+            # structure of that version is canonical — supplier formats never
+            # compete with it (a supplier format registered from a Slangcart
+            # backup made Jio-style files "ambiguous" → 0 %).
+            return {**b, "items_path": "products"}           # v1 and v2 backups keep records under "products"
         if b:
             hits.append(b)
         for f in await jf.registry():
@@ -547,9 +583,14 @@ def _ownership(v: Dict[str, Any]) -> Dict[str, Any]:
 async def _prepare(res: Dict[str, Any]) -> Dict[str, Any]:
     from core.catalogue_images import store_embedded_images
     from core.image_compress import compress_product_payload
-    from core.image_store import normalize_gallery
+    from core.image_store import canonical_ref, normalize_gallery
     from core.variants import apply_variants_to_payload
     body = res["internal"]
+    for f in ("image_url", "image"):
+        if isinstance(body.get(f), str):
+            body[f] = canonical_ref(body[f])
+    if isinstance(body.get("images"), list):
+        body["images"] = [canonical_ref(i) if isinstance(i, str) else i for i in body["images"]]
     await store_embedded_images(body, dry_run=False)
     body = compress_product_payload(body)
     if "images" in body:
@@ -574,7 +615,8 @@ def _record(job: Dict[str, Any], i: int, body: Optional[Dict[str, Any]], status:
             "changed_fields": kw.get("changed") or [], "rejection_reason": kw.get("reason"), "validation_error": kw.get("verr"),
             "moderation_status": kw.get("mstatus") or ("not_checked" if status in ("rejected", "duplicate", "error") else "passed"),
             "moderation_reasons": kw.get("mreasons") or [], "prev_values": kw.get("prev_values"), "applied_at": kw.get("applied_at"),
-            "key": kw.get("key"), "retryable": status == "error", "format_id": (job.get("format") or {}).get("id"),
+            "key": kw.get("key"), "retryable": status == "error", "image_url": body.get("image_url") if isinstance(body.get("image_url"), str) and len(body.get("image_url")) < 500 else None,
+            "image_count": len({i for i in [body.get("image_url")] + list(body.get("images") or []) if isinstance(i, str) and i}), "format_id": (job.get("format") or {}).get("id"),
             "created_at": _now()}
 
 
@@ -604,6 +646,8 @@ async def _execute(job: Dict[str, Any]) -> None:
     fmt = await _resolve_format(job)
     if not fmt or fmt["adapter_version"] != job["format"]["adapter_version"]:
         raise PermissionError("format/adapter changed, suspended or disabled since approval")
+    if "items_path" in job["format"]:                    # where the records sit in THIS file (v1 object vs bare array)
+        fmt = {**fmt, "items_path": job["format"]["items_path"]}
     t0 = time.monotonic()
     path = await _materialise(job)
     prog = dict(job.get("progress") or {})
@@ -650,9 +694,10 @@ async def _execute(job: Dict[str, Any]) -> None:
                 if not replace and fresh:
                     ors = [{"catalogue_id": {"$in": [b["catalogue_id"] for _, b, _ in fresh if b.get("catalogue_id")]}},
                            {"sku": {"$in": [b["sku"] for _, b, _ in fresh if b.get("sku")]}},
-                           {"barcode": {"$in": [b["barcode"] for _, b, _ in fresh if b.get("barcode")]}}]
+                           {"barcode": {"$in": [b["barcode"] for _, b, _ in fresh if b.get("barcode")]}},
+                           {"name": {"$in": [b["name"] for _, b, _ in fresh if str(b.get("catalogue_id")).startswith("nm_")]}}]
                     rows = await db.products.find({"vendor_id": vendor["id"], "$or": ors}, {"_id": 0}).to_list(None)
-                by: Dict[str, Dict[str, List[Dict[str, Any]]]] = {"catalogue_id": {}, "sku": {}, "barcode": {}}
+                by: Dict[str, Dict[str, List[Dict[str, Any]]]] = {"catalogue_id": {}, "sku": {}, "barcode": {}, "name": {}}
                 for r in rows:
                     for f in by:
                         if r.get(f):
@@ -679,6 +724,12 @@ async def _execute(job: Dict[str, Any]) -> None:
                         if body.get(f) and by[f].get(str(body[f])):
                             match = by[f][str(body[f])]
                             break
+                    if not match and str(body.get("catalogue_id")).startswith("nm_") and by["name"].get(str(body.get("name"))):
+                        other = by["name"][str(body["name"])][0]
+                        recs.append(_record(job, i, body, "pending_review", key=k, action="none", mstatus=mstatus, mreasons=mreasons,
+                                            product_id=other["id"], reason="possible duplicate: you already have a product with this exact name "
+                                            "and the file has no Supplier ID, SKU or barcode — review manually (nothing was changed)"))
+                        continue
                     if len(match) > 1:
                         recs.append(_record(job, i, body, "pending_review", key=k, action="none", mstatus=mstatus, mreasons=mreasons,
                                             reason=f"ambiguous match: {len(match)} of your products share this identifier — review manually"))
@@ -686,7 +737,7 @@ async def _execute(job: Dict[str, Any]) -> None:
                     if match:
                         row = match[0]
                         upd = {kk: v for kk, v in body.items() if v not in EMPTY}      # absent / empty never overwrite
-                        changed = sorted(kk for kk, v in upd.items() if row.get(kk) != v)
+                        changed = sorted(kk for kk, v in upd.items() if row.get(kk) != v and kk != "source_hash")
                         if not changed:
                             recs.append(_record(job, i, body, "unchanged", key=k, product_id=row["id"], prev_price=row.get("price"),
                                                 prev_stock=row.get("stock"), mstatus=mstatus, mreasons=mreasons,
@@ -757,7 +808,10 @@ async def _execute(job: Dict[str, Any]) -> None:
                 if res["errors"]:
                     batch.append((idx, res.get("internal") or {}, raw_name, res["errors"]))
                 else:
-                    batch.append((idx, await _prepare(res), raw_name, None))
+                    src_hash = _hash(res["internal"])          # before photos are moved to storage
+                    body = await _prepare(res)
+                    body["source_hash"] = src_hash
+                    batch.append((idx, body, raw_name, None))
                 prog["processed"] = max(prog.get("processed", 0), idx + 1)
                 if len(batch) >= BATCH:
                     await _write(batch); batch = []

@@ -325,8 +325,10 @@ def suggest_mapping(fields: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
         for f, leaf, full in by_leaf:
             if f["path"] in used or f["kind"] == "empty":
                 continue
-            if (kind in NUMERIC_KINDS and f["kind"] != "number") or (kind == "list" and f["kind"] != "list"):
+            if f["kind"] not in COMPATIBLE[kind]:              # meaning, not just the name
                 continue
+            if kind in ("text", "id") and f["path"].split(".")[0] in ("variants", "specifications", "spec_tabs", "media", "pricing"):
+                continue                                       # nested parts of other structures
             hit = (leaf in aliases or full in aliases) if exact else any(
                 (len(a) >= 4 and a in leaf) or (len(a) >= 3 and leaf.startswith(a)) for a in aliases)
             if hit:
@@ -349,7 +351,12 @@ def suggest_mapping(fields: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
 
 # ───────────────────────────── definitions + adapter ─────────────────────────────
 
-def validate_mapping(mapping: Dict[str, Any], mandatory: List[str], fields: List[str]) -> Tuple[Dict[str, str], List[str]]:
+COMPATIBLE = {"text": {"text", "number"}, "id": {"text", "number"}, "number": {"number"}, "images": {"text", "list"},
+              "list": {"list"}, "object": {"object"}}
+
+
+def validate_mapping(mapping: Dict[str, Any], mandatory: List[str], fields: List[str],
+                     kinds: Optional[Dict[str, str]] = None) -> Tuple[Dict[str, str], List[str]]:
     if not isinstance(mapping, dict):
         raise SupplierFileError("bad_mapping", "Mapping must be an object.")
     clean: Dict[str, str] = {}
@@ -364,7 +371,13 @@ def validate_mapping(mapping: Dict[str, Any], mandatory: List[str], fields: List
         if src not in fields:
             raise SupplierFileError("bad_mapping", f"'{src[:60]}' is not a field in the sample file.")
         if src in sources:
-            raise SupplierFileError("bad_mapping", f"'{src[:60]}' is mapped to two product fields.")
+            other = next(k2 for k2, s2 in clean.items() if s2 == src)
+            raise SupplierFileError("bad_mapping", f"'{src[:60]}' is mapped to both {other.replace('_', ' ')} and "
+                                    f"{k.replace('_', ' ')} — a column can feed only one product field.")
+        kind = (kinds or {}).get(src)
+        if kind and kind != "empty" and kind not in COMPATIBLE[TARGETS[k][1]]:
+            raise SupplierFileError("bad_mapping", f"'{src[:60]}' holds {kind} values and can't fill {k.replace('_', ' ')} "
+                                    f"(needs {' or '.join(sorted(COMPATIBLE[TARGETS[k][1]]))}).")
         sources.add(src)
         clean[k] = src
     mand = sorted(set(CORE_MANDATORY) | {m for m in (mandatory or []) if m in TARGETS})

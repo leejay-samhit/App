@@ -1,0 +1,38 @@
+{
+  "summary": "Frontend-only check on mobile (375x667) of three UI changes, using a synthetic approved vendor and super_admin (JWTs in localStorage auth_token). (1) Supplier format editor: uploaded a CSV with headers Item Code,Product Name,SKU,Selling Price,MRP,Qty. Opened Description and picked 'Product Name'. A 'Moved' window.alert appeared ('Product Name' now fills Description instead of Product Name). Description showed '← Product Name' and Product Name showed 'Not mapped'. Options showed 'used by <field>', which updated after the move ('used by Description'). Moving the column back worked, and re-picking the same column gave no notice. PASS. (2) Import report: opened a COMPLETED import (3 new rows, 2 with an image). The New chip shows rows with 48x48 thumbnails (report-thumb-0 and report-thumb-2 loaded real images) and the photo-count text. PASS, with one data bug: one image is shown as '2 photo reference(s)'. (3) The Excel, CSV and JSON download buttons all produced files (7.9KB, 884B, 3.7KB) with no error alerts. PASS.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/vendor/me/catalogue/jobs/{id}/records (routes/catalogue_jobs.py:619 _record)", "issue": "image_count double-counts: it counts [image_url] + images, but after import the same URL is in both image_url and images[0]. A CSV row with ONE image reports image_count=2, so the UI shows '2 photo reference(s)'. Dedupe, e.g. len({i for i in [image_url, *images] if i})."},
+      {"endpoint": "routes/catalogue_jobs.py:618 _record", "issue": "The record's image_url keeps the supplier's original external URL (e.g. images.unsplash.com), while the product itself was stored as /api/img/<hash>.jpg. If the supplier's link expires, the report thumbnail breaks even though the product has the image. Consider recording the canonical/stored ref."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ImportReport row thumbnail (no image)", "issue": "Rows without an image show the ProductImage placeholder, whose testID is 'report-thumb-<index>-placeholder', not 'report-thumb-<index>'. Visually fine (48px placeholder box). Tests and specs must use the prefix match.", "testID": "report-thumb-1-placeholder", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Supplier format editor – mapping options", "issues": ["Option rows use numberOfLines={1}, and the new '· used by <field>' suffix comes after path, kind and example. At 375px it gets cut off (scrollWidth 370 vs clientWidth 293), e.g. 'Product Name · text · e.g. TEST_Rice 5kg · used b…'. The key new info is the part users can't see. Put 'used by X' on its own second line, or before the example."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_iter141_setup.py"],
+  "action_items": [
+    "Fix the image_count double-count in routes/catalogue_jobs.py _record (dedupe image_url + images) so the photo count is correct.",
+    "Supplier format editor: make the 'used by <field>' text visible on narrow screens (second line, or allow 2 lines).",
+    "Optional: store the canonical /api/img ref in the import record's image_url instead of the external supplier URL."
+  ],
+  "critical_code_review_comments": [
+    "supplier-format-editor.tsx:129 looks up the owner twice per option inside the render (some + find). Compute the owner once per field, e.g. with a reverse map built from mapping.",
+    "Moving the mandatory 'Product Name' column onto Description leaves Product Name * unmapped with only an informational alert. Save will then fail on the server (expected), but there's no inline warning that a required field became unmapped.",
+    "import-report.tsx: the inner <View style={{flex:1}}> block isn't indented consistently (cosmetic)."
+  ],
+  "updated_files": ["/app/backend/tests/ui_iter141_setup.py (new test helper: setup/cleanup only)"],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "100% of the requested flows work; 1 minor data bug (photo count) and 1 truncation design issue"},
+  "seed_data_creation": "Created synthetic users t139-e5ee31-v1 (vendor) and t139-e5ee31-a1 (super_admin), one TEST_UI format, one import job and 3 TEST_ products. All removed by id afterwards (products 3, jobs 1, formats 1, users 2). No real data touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use `python /app/backend/tests/ui_iter141_setup.py` to create the vendor/admin, an approved format with an Image column and a completed import (state goes to /tmp/ui141_state.json; the vendor token is valid for 15 minutes). Set localStorage 'auth_token' and open /vendor/json-import. Clean up with `python ui_iter141_setup.py cleanup`. On web, notify() uses window.alert, so capture it with page.on('dialog'). For DocumentPicker, use page.expect_file_chooser().",
+  "rca_of_issue": "Photo count: _prepare/normalize_gallery puts the main image into both image_url and images[]. _record then counts len([image_url] + images), which counts it twice."
+}

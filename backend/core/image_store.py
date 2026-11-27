@@ -49,6 +49,7 @@ import hashlib
 import io
 import ipaddress
 import logging
+import re
 import socket
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -118,6 +119,9 @@ def is_permanent(ref: Any) -> bool:
     return isinstance(ref, str) and ref.startswith(REF_PREFIX)
 
 
+_ABS_SELF = re.compile(r"^https?://[^/\s]+(/api/img/[0-9a-f]{40}\.[a-z0-9]{2,5})(?:\?.*)?$", re.I)
+
+
 def canonical_ref(ref: Any) -> Any:
     """Strip the `?w=…&q=…` thumbnail hint off a permanent reference.
 
@@ -126,6 +130,14 @@ def canonical_ref(ref: Any) -> Any:
     cover would be permanently pinned to a 360 px thumbnail. Writes always
     store the canonical, full-size key.
     """
+    if isinstance(ref, str):
+        m = _ABS_SELF.match(ref.strip())
+        if m:
+            # Nov 2026 — backups/exports carried our own photos as absolute
+            # https://<host>/api/img/<sha>.jpg links. Importing them elsewhere
+            # re-fetched from the (empty) local endpoint → 404 loop. The key is
+            # content-addressed, so the relative ref IS the photo.
+            ref = m.group(1)
     if is_permanent(ref) and "?" in ref:
         return ref.split("?", 1)[0]
     return ref
