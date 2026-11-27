@@ -426,7 +426,14 @@ async def persist_external_image(url: str) -> Tuple[Optional[str], str]:
     except Exception:
         hit = None
     if hit and hit.get("ok") and is_permanent(hit.get("ref")):
-        return hit["ref"], ""
+        # Nov 2026 — only reuse when the stored FILE still exists; a lost file
+        # used to be handed out forever (blank photos after a restore).
+        k = hit["ref"][len(REF_PREFIX):].split("?")[0]
+        try:
+            if await db[FILES].find_one({"_id": k}, {"_id": 1}):
+                return hit["ref"], ""
+        except Exception:
+            return hit["ref"], ""
 
     raw, err = await _download(url)
     if raw is None:

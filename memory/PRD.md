@@ -3291,3 +3291,9 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 
 ## 26 Nov 2026 — P0 containment + catalogue stabilisation
 - Jio v1 fix (data-URI limit, Slangcart format precedence, v1 object records), self /api/img links → relative, name+brand identity, source_hash preview, duplicate_file finding, typed mapping, reports with Summary/Products/Images/Mapping. scripts/secret_scan.py, .env.example files. Report memory/P0_CATALOGUE_REPORT_2026-11-26.md. Tests iter140 (7) + iter139 + iter138 pass. NOT deployed. Pending: Colab .ipynb, approvals (JWT/admin rotation, ALLOW_MOCK_PAYMENTS=false in prod, repo private, keystore reset), prod photo repair plan, security round 2.
+
+## 26 Nov 2026 — Photo recovery
+- routes/photo_recovery.py + app/admin/photo-recovery.tsx: scan / run (password) / rollback; sources = image_assets original links + Shopify storefront by handle (domain supplied by admin). image_store dedupe now verifies the stored file exists. Live: 5,588 products / ~45-60k photos missing; originals only recoverable via the Shopify store domain (not stored). Tests iter141 (2).
+
+## 27 Nov 2026 — Photo recovery link file
+- Live catalogue = DeoDap (Shopify CDN store 1/0782/3284/6646; deodap.in storefront blocks automated access 403). Recovery needs the DeoDap product export (Handle + Image Src). Endpoints /admin/photos/recovery/link-file/*, runs list, interrupted-run marking. JWT_SECRET/ADMIN_PASSWORD(live)/ALLOW_MOCK_PAYMENTS rotated in secret store — reach prod on next publish. NOT published (user said not yet).

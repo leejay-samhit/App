@@ -161,6 +161,18 @@ export default function More() {
                 wipe — the owner's rule: nothing is destroyed without a
                 restorable file in hand. */}
             <TouchableOpacity
+              onPress={() => router.push("/admin/photo-recovery" as any)}
+              style={[styles.dangerRow, { borderColor: colors.primary, borderWidth: 1 }]}
+              testID="more-photo-recovery"
+            >
+              <View style={[styles.dangerIcon, { backgroundColor: colors.primary }]}><Feather name="image" size={16} color="#fff" /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.dangerText, { color: colors.textMain }]}>Photo recovery</Text>
+                <Text style={styles.dangerHint}>Find product photos whose files are missing and download them again.</Text>
+              </View>
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+            <TouchableOpacity
               onPress={() => router.push("/admin/supplier-formats" as any)}
               style={[styles.dangerRow, { borderColor: colors.primary, borderWidth: 1 }]}
               testID="more-supplier-formats"

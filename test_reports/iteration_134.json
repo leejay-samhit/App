@@ -1,0 +1,48 @@
+{
+  "summary": "Tested Admin Photo recovery end to end in the 375x667 web preview against the public URL, using a synthetic super_admin (password Formats-i139!) and a synthetic TEST_ product with handle mens-wool-runner-nz-mid-waterproof-natural-black (allbirds) and missing /api/img/<40hex>.jpg refs. Everything requested works: More → more-photo-recovery opens /admin/photo-recovery. Uploading the CSV via pr-link-file shows '1 products with 2 photo links loaded · 1 match your catalogue'. pr-scan shows '1 products have missing photos · 2 photos missing · ... · 1 found in the uploaded export'. pr-run stays disabled until a password is typed; after the confirm it shows 'completed · back with same file 0 · back with new file 2 · failed 0 · no link 0 · products updated 1'. The product's cover and gallery refs changed in the right order (image_url == images[0], which is CSV position 1, even though the rows were out of order), and both photos return HTTP 200 image/jpeg. pr-rollback appeared, the confirm worked, the alert said '1 restored, 0 changed since (kept)', and the DB refs went back to the original keys. Role gate: a products_manager gets 403 on all 7 endpoints, no auth gets 401, a wrong password on run gets 401, a localhost domain gets 400 and a size-0 upload gets 400. Preview DB counts: only 1 product had missing photos in every scan (our synthetic one), so no other product was processed or changed. iter141 pytest: 3/3 pass. One backend bug: a non-numeric Image Position in the link file gives HTTP 500.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/photos/recovery/link-file/{uid}/complete", "issue": "HTTP 500 when the CSV/XLSX 'Image Position' cell is not a number (e.g. 'abc' or '1st'). Cause: routes/photo_recovery.py:347 float(pos) raises ValueError ('could not convert string to float: abc', seen in backend.err.log). It should fall back to row order, or return a 400 with a clear message."},
+      {"endpoint": "POST /api/admin/photos/recovery/runs/{run_id}/rollback", "issue": "Does not check that the run exists or is a 'repair' run. An unknown run_id returns 200 {restored:0}, and an audit entry is still written."},
+      {"endpoint": "_execute (photo_recovery.py:175)", "issue": "done[] is shared across products. If the first product with key K has no source (done[K]=None) and a later product sharing K has a link-file/Shopify source, K is never retried for that later product."},
+      {"endpoint": "scan/run concurrency guard", "issue": "_tasks is an in-process dict, so the 'already running' 409 only works within one worker. Runs left in 'running'/'scanning' after a restart are never marked failed or resumed (the docstring says 'resumable')."},
+      {"endpoint": "photo_link_map", "issue": "Entries keyed only by handle are never expired or scoped to a store, so an old upload's links are reused by later runs for any product with the same handle."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Rollback button", "issue": "Stays visible and active after a successful rollback; tapping again returns 0 restored. It should hide or mark the run as rolled back.", "testID": "pr-rollback", "priority": "LOW"},
+      {"component": "Rollback / run state", "issue": "The run id lives only in component state. After leaving the screen there is no way to roll back a completed repair from the UI, and a re-scan shows 0 affected so the repair card is hidden. Consider listing recent runs with a rollback option.", "testID": "pr-rollback", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin/photo-recovery", "issues": [
+        "pr-link-file label 'Upload the store's product export (photo links)' wraps to 2 lines inside a 48px pill. The text is left-aligned and touches the rounded border (cramped, overflows the pill visually). Shorten the label or allow minHeight with centred text and padding.",
+        "Pluralisation: '1 products have missing photos', '1 products with 2 photo links loaded', '1 products have a Shopify handle'.",
+        "Run result is a single run-on dotted string ('completed · back with same file 0 · ...'). Hard to scan; consider a small stat list."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/t142_setup.py", "/app/backend/tests/t142_api_checks.py", "/app/backend/tests/test_iter141_photo_recovery.py", "/app/test_reports/pytest/pytest_iter142.xml"],
+  "action_items": [
+    "Fix the 500 in _parse_links (photo_recovery.py:347): parse Image Position safely (try float, else fall back to row order) or return a 400.",
+    "Hide or disable pr-rollback after a successful rollback, and consider a recent-runs list so a repair can be rolled back after leaving the screen.",
+    "Fix the pr-link-file label wrapping/overflow in its 48px pill and the '1 products' pluralisation.",
+    "Optional: validate the run_id in rollback (404 for unknown or non-repair runs); retry no-source keys per product when that product has a link-file/Shopify source; mark stale running/scanning runs as failed on startup.",
+    "Problem statement says 'dev only', but the More → Photo recovery entry has no __DEV__/preview gate (shown to every super_admin in production). Confirm this is intended."
+  ],
+  "critical_code_review_comments": [
+    "Role gate (require_admin_role('super_admin')) and password re-auth (_reauth) are on every endpoint that needs them. Verified.",
+    "Rollback filters on the exact 'new' values, so products edited since the repair are skipped. Correct design.",
+    "iter141 tests do not clean up the photo_recovery_runs they create (only users/products/log/link_map)."
+  ],
+  "updated_files": ["/app/backend/tests/t142_setup.py (new helper)", "/app/backend/tests/t142_api_checks.py (new)"],
+  "success_rate": {"backend": "95% (all requested flows pass; 1 minor 500 on malformed position)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created and deleted by id: 2 users (super_admin t139-374173-ua72502a, products_manager t139-374173-um72502a), product TEST_t142-72502a, its 2 photo_recovery_log entries, photo_link_map entry for the allbirds handle (did not exist before), and 6 photo_recovery_runs started by the test admin. Left behind: the 2 downloaded content-addressed image files/image_assets (harmless, deduplicated by hash) and backup audit entries. No seed or user data was changed: every scan showed only 1 affected product (ours).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use backend/tests/t142_setup.py setup|cleanup to create a super_admin plus a synthetic product with missing photos and the CSV at /tmp/t142_products_export.csv. For the UI, inject the JWT into localStorage 'auth_token' and open /admin/photo-recovery. Web confirms use window.confirm (accept the dialogs). JWTs expire after 15 min; /tmp/t142_reset.py re-mints one and resets the product refs. The frontend env key is EXPO_PUBLIC_BACKEND_URL.",
+  "rca_of_issue": "Link-file 500: photo_recovery.py:347 computes float(pos or 0) for any non-empty Image Position cell. A non-numeric value raises ValueError, which is not caught (only SupplierFileError is), so FastAPI returns 500. Reproduced with CSV 'Handle,Image Src,Image Position\\nTEST_h142,https://cdn.shopify.com/x.png,abc'."
+}

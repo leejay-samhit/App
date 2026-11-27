@@ -11704,6 +11704,8 @@ from routes import supplier_formats as supplier_formats_router  # noqa: E402
 app.include_router(supplier_formats_router.router, prefix="/api")
 from routes import import_reports as import_reports_router  # noqa: E402
 app.include_router(import_reports_router.router, prefix="/api")
+from routes import photo_recovery as photo_recovery_router  # noqa: E402
+app.include_router(photo_recovery_router.router, prefix="/api")
 app.include_router(delivery_router.router, prefix="/api")
 app.include_router(admin_passwords_router.router, prefix="/api")
 app.include_router(login_history_router.router, prefix="/api")

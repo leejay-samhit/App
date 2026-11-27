@@ -1034,6 +1034,8 @@ async def worker_loop() -> None:
                        (db.supplier_format_versions, [("format_id", 1), ("version", 1)]), (db.supplier_format_versions, [("status", 1)]),
                        (db.supplier_format_samples, [("id", 1)]), (db.supplier_format_samples, [("uploaded_by", 1), ("created_at", 1)]),
                        (db.moderation_rules, [("active", 1)]),
+                       (db.image_assets, [("ref", 1)]), (db.photo_recovery_log, [("run_id", 1)]),
+                       (db.photo_recovery_runs, [("id", 1)]),
                        (db.products, [("vendor_id", 1), ("sku", 1)]), (db.products, [("vendor_id", 1), ("barcode", 1)])):
         try:
             await coll.create_index(keys)
