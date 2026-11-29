@@ -8310,6 +8310,9 @@ async def on_startup():
     # Photo health summary for admins at 09:00 and 20:00 IST.
     from core import photo_health as _photo_health
     asyncio.create_task(_photo_health.scheduler())
+    # Campaign calendar: seeds the event catalogue, activates / expires campaigns (IST).
+    from core import campaigns as _campaigns
+    asyncio.create_task(_campaigns.scheduler())
 
 
 class _SkipMigration(Exception):
@@ -11798,6 +11801,10 @@ app.include_router(image_library_router.router, prefix="/api")
 
 from routes import data_safety as data_safety_router  # noqa: E402
 app.include_router(data_safety_router.router, prefix="/api")
+from routes import vendor_photos as _vendor_photos_router  # noqa: E402
+app.include_router(_vendor_photos_router.router, prefix="/api")
+from routes import campaigns as _campaigns_router  # noqa: E402
+app.include_router(_campaigns_router.router, prefix="/api")
 
 
 # ============================================================

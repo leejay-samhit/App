@@ -1,3 +1,4 @@
+import { MissingPhotosBanner } from "../../src/missing-photos-banner";
 import { useCallback, useRef, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, FlatList, Modal, TextInput, TouchableOpacity, ActivityIndicator, RefreshControl, Image, KeyboardAvoidingView, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -324,6 +325,7 @@ export default function VendorDashboard() {
             </View>
           </View>
 
+          <MissingPhotosBanner />
           {/* ── Nov 2026 — Profile & delivery-zone shortcut ──
               Approved vendors couldn't easily discover the "Request
               Edit" flow because tapping "Vendor Panel" on the profile

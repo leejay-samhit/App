@@ -1,6 +1,7 @@
 // Chat home — thread list, search by referral code,
 // pending requests inbox. Real-time updates via WebSocket.
 import { useState, useCallback, useRef } from "react";
+import { CampaignBackdrop } from "../../src/campaign";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
   ActivityIndicator, TextInput, Image, Modal,
@@ -161,6 +162,7 @@ export default function ChatListScreen() {
   return (
     <ChatTabGate>
       <SafeAreaView style={styles.safe} edges={["top"]}>
+        <CampaignBackdrop screen="friends" />
         <View style={styles.headerRow}>
           <Text style={styles.title}>Friends</Text>
           {requests.incoming.length > 0 ? (

@@ -65,7 +65,7 @@ async def _broken_products() -> Dict[str, Any]:
 async def _unused() -> Dict[str, Any]:
     cutoff = time.time() - GRACE_DAYS * 86400
     n, size, scanned, samples = 0, 0, 0, []
-    async for r in db[lib.LIB].find({"library_created": True, "created_at": {"$lt": cutoff}, "status": {"$ne": "rejected"}},
+    async for r in db[lib.LIB].find({"library_created": True, "created_at": {"$lt": cutoff}, "status": {"$nin": ["rejected", "trashed", "deleted"]}},
                                     {"_id": 0, "id": 1, "ref": 1, "stored_bytes": 1}).limit(UNUSED_SCAN_LIMIT):
         scanned += 1
         if await db.products.find_one(lib.ref_query(r["ref"]), {"_id": 1}) or await lib.referenced_elsewhere(r["ref"]):
@@ -155,7 +155,31 @@ async def scheduler() -> None:
         try:
             slot = due_slot(datetime.now(timezone.utc))
             if slot and not await db[REPORTS].find_one({"_id": slot[0]}, {"_id": 1}):
-                await run(*slot)
+                r = await run(*slot)
+                if r and slot[1] == SLOTS[0][2]:
+                    await notify_vendors(slot[0])          # vendors: once a day, morning slot only
+            from core.photo_cleanup import purge_due
+            await purge_due()                              # finish 7-day undo windows
         except Exception as e:  # noqa: BLE001
             log.warning("photo health scheduler: %s", e)
         await asyncio.sleep(60)
+
+
+async def notify_vendors(slot: str) -> int:
+    """Tell each vendor how many of their products have a missing photo (only when > 0)."""
+    from core.notifications import create_notification
+    from core.photo_cleanup import vendor_broken_page
+    sent = 0
+    async for v in db.users.find({"is_vendor": True, "vendor_status": "approved", "is_blocked": {"$ne": True}}, {"_id": 0, "id": 1}):
+        try:
+            n = (await vendor_broken_page(v["id"], limit=1))["count"]
+            if not n:
+                continue
+            await create_notification(
+                v["id"], "vendor", "Some product photos are missing",
+                f"{n} of your product{'s' if n != 1 else ''} need{'s' if n == 1 else ''} a new photo. Tap to upload replacements.",
+                extra={"action_url": "/vendor/missing-photos", "photo_health_slot": slot})
+            sent += 1
+        except Exception as e:  # noqa: BLE001
+            log.warning("vendor photo notify %s: %s", v["id"], e)
+    return sent

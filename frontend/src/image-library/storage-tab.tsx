@@ -5,6 +5,7 @@ import { ActivityIndicator, ScrollView, Text, TouchableOpacity, View } from "rea
 import { api, formatApiError } from "../api";
 import { colors } from "../theme";
 import { fmtBytes, num, ui } from "./ui";
+import { CleanupPanel } from "./cleanup-panel";
 
 const NAMES: Record<string, string> = {
   product_image_files: "Photo files (live)", image_originals: "Original uploads", image_library: "Library records",
@@ -45,12 +46,7 @@ export function StorageTab() {
         <Text style={ui.body}>{d.duplicate_groups.length ? `${d.duplicate_groups.length} groups of identical content found` : "No identical photos stored twice."}</Text>
         {d.duplicate_groups.map((g: any) => <Text key={g.sha256} style={ui.mono}>{g.sha256.slice(0, 16)}… × {g.count}</Text>)}
       </View>
-      <View style={ui.card}>
-        <Text style={ui.h2}>Unused photos (cleanup preview)</Text>
-        <Text style={ui.body}>{d.orphans.note} Only photos older than {d.orphans.grace_days} days that no product, banner, layout or profile uses are listed. Checked {num(d.orphans.scanned)}.</Text>
-        {d.orphans.items.length ? d.orphans.items.map((o: any) => <Text key={o.id} style={ui.mono}>{o.id} · {fmtBytes(o.stored_bytes)}</Text>)
-          : <Text style={ui.body} testID="orphans-none">No unused photos found.</Text>}
-      </View>
+      <CleanupPanel />
       <View style={ui.card}>
         <Text style={ui.h2}>Deletion history</Text>
         {d.deletion_history.length ? d.deletion_history.map((h: any, i: number) => (

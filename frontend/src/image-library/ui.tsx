@@ -19,6 +19,8 @@ export const STATUS: Record<string, { label: string; color: string; icon: string
   rejected: { label: "Rejected", color: "#B3261E", icon: "x-circle" },
   needs_replacement: { label: "Needs replacement", color: "#7B3FA0", icon: "refresh-cw" },
   processing_failed: { label: "Processing failed", color: "#5F6368", icon: "alert-triangle" },
+  trashed: { label: "Removed (undo possible)", color: "#5F6368", icon: "trash-2" },
+  deleted: { label: "Deleted", color: "#5F6368", icon: "slash" },
 };
 
 export function fmtBytes(n?: number): string {

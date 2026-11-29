@@ -1,0 +1,42 @@
+{
+  "summary": "Safe Photo Cleanup (admin) + Fix Broken Product Photos (vendor) tested against PREVIEW DB with TEST_ rows. CRITICAL bug found & fixed: vendor_photos._vendor required role=='vendor' but no user in the DB has that role (vendors are role 'user' + is_vendor + vendor_status 'approved') → every vendor got 403 on both vendor endpoints, so the banner never showed and the missing-photos screen always errored. Fixed to the same rule as server.require_vendor. The SAME bug remains in core/photo_health.notify_vendors (queries role:'vendor' → notifies 0 vendors) — NOT fixed, main agent must fix. After the fix, backend 9/9 pass + 1 xfail (list capped at 200). Admin UI flow fully works: select-all, per-item toggle, red Remove → branded confirm (Cancel keeps item / Remove) → 'Photos removed' popup with Undo + Got it; Undo restores 2; Removed-restorable card shows row + 'Deleted for good on 12/6/2026' + Restore (44px) which restores. Vendor UI: banner '200 products need a photo' → /vendor/missing-photos with rows + Upload buttons (88x44), back works; with mocked empty response banner hidden and empty state 'All your products have photos' shown. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/vendor/me/missing-photos, POST /api/vendor/me/products/{id}/replace-photo", "issue": "Role guard used role=='vendor'; DB has 0 such users (testvendor is role 'user', is_vendor True, vendor_status 'approved') → 403 'Only vendors can do this' for all real vendors. FIXED by testing agent in routes/vendor_photos.py (is_vendor && vendor_status=='approved').", "priority": "CRITICAL"},
+      {"endpoint": "core/photo_health.py notify_vendors (scheduler)", "issue": "db.users.find({'role':'vendor'}) matches no one → vendor 'Some product photos are missing' notification is never sent. NOT FIXED. Use {'is_vendor': True, 'vendor_status': 'approved', 'is_blocked': {'$ne': True}}.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/vendor/me/missing-photos", "issue": "items AND count are capped at 200 (vendor_broken limit). testvendor actually has ~6,249 products with no cover (PERFTEST data), so the banner says '200 products need a photo' — not the real total. Return a true total (count_documents/aggregate) separately from the page of items, or show '200+'. Also items are sorted by _id ascending so newest broken products never appear past the cap."},
+      {"endpoint": "GET /api/vendor/me/missing-photos", "issue": "'missing' double-counts when the cover URL is also in images[] (cover gone + same link in gallery + 1 more gone link → missing=3 while replace-photo reports removed_missing=2). Dedup the keys."},
+      {"endpoint": "GET /api/vendor/me/missing-photos", "issue": "reason is 'Photo file no longer exists' even for products that never had a cover (no_cover). Use e.g. 'No photo yet' for that case."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Storage tab - old 'Unused photos (cleanup preview)' card (src/image-library/storage-tab.tsx:49-54)", "issue": "Duplicate of the new Unused photos panel directly below it, and it goes stale: after removing img_TEST_ui1 it still listed it (overview isn't reloaded after trash/restore). Remove the old preview card or refresh it.", "testID": "orphans-none", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter144_photo_cleanup_vendor_photos.py", "/app/backend/tests/ui_seed_iter144.py", "/app/test_reports/pytest/pytest_iter144.xml"],
+  "action_items": [
+    "Fix core/photo_health.py notify_vendors: replace {'role':'vendor'} with {'is_vendor': True, 'vendor_status': 'approved'} (same as server._is_vendor_active). Also grep the new code for any other role=='vendor' checks.",
+    "Review the fix applied in routes/vendor_photos.py (_vendor now checks is_vendor + vendor_status=='approved').",
+    "missing-photos: return the real total count (not capped at 200) for the banner/pill; dedup missing link count; distinct reason for 'no photo yet'.",
+    "Remove/refresh the stale 'Unused photos (cleanup preview)' card in storage-tab.tsx now that CleanupPanel exists.",
+    "Isolated tests (iso_iter149) seed users with role 'vendor' only implicitly via vendor_id — add an HTTP-level test with a real vendor account so role-guard mistakes are caught."
+  ],
+  "critical_code_review_comments": [
+    "Role mismatch (role=='vendor') in two places — the isolated tests called core functions directly and bypassed the route guard, so it wasn't caught.",
+    "Cleanup trash/restore validation, re-check of usage at trash time, files kept during undo, purge_after = trashed_at + 7d all verified correct.",
+    "referenced_elsewhere json.dumps-scans 6 config collections per candidate (up to 2000 docs each) — fine for small config but O(candidates x docs); consider loading once per candidates() call."
+  ],
+  "updated_files": ["/app/backend/routes/vendor_photos.py", "/app/backend/tests/test_iter144_photo_cleanup_vendor_photos.py", "/app/backend/tests/ui_seed_iter144.py"],
+  "success_rate": {"backend": "100% after fix (9 pass + 1 expected xfail for 200-cap); 70% before fix", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Temporary TEST_ rows (image_library img_TEST_*_<tag>, img_TEST_ui1/2; product_image_files TEST_*.jpg; products TEST_p_*_<tag>; one uploaded replacement photo) all deleted by exact id/key afterwards; leftover check = 0. image_audit rows for the TEST ids deleted.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Vendors in this DB are role 'user' with is_vendor True + vendor_status 'approved' (NOT role 'vendor'). testvendor@test.com / testvendor2@test.com password Test@1234. testvendor owns ~6,265 products (6,000 PERFTEST without cover), so missing-photos is always capped at 200. /api/img/<key> rejects non-hash keys (Invalid image key) — TEST_*.jpg keys show placeholder thumbnails, that's expected. Web login: put auth_token / auth_refresh_token into localStorage. Run: cd /app/backend && python -m pytest tests/test_iter144_photo_cleanup_vendor_photos.py -v.",
+  "rca_of_issue": "403 for all vendors: routes/vendor_photos.py:_vendor checked user.role != 'vendor'; users collection has roles only 'user'/'admin'/None. Repro: login testvendor → GET /api/vendor/me/missing-photos → 403. Mitigation applied: use is_vendor && vendor_status=='approved'. Same root cause in photo_health.notify_vendors (unfixed)."
+}

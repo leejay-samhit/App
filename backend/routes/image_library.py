@@ -388,6 +388,44 @@ async def photo_health_run_now(admin: Dict[str, Any] = Depends(ADMIN)):
     return r
 
 
+# ── Safe cleanup of unused photos (7-day undo) ─────────────────────
+
+@router.get("/admin/image-library/cleanup/candidates")
+async def cleanup_candidates(_: Dict[str, Any] = Depends(ADMIN)):
+    from core import photo_cleanup
+    return await photo_cleanup.candidates()
+
+
+@router.get("/admin/image-library/cleanup/trash")
+async def cleanup_trash(_: Dict[str, Any] = Depends(ADMIN)):
+    from core import photo_cleanup
+    return {"items": await photo_cleanup.trash_list(), "undo_days": photo_cleanup.UNDO_DAYS}
+
+
+@router.post("/admin/image-library/cleanup/trash")
+async def cleanup_move_to_trash(payload: Dict[str, Any] = Body(...), admin: Dict[str, Any] = Depends(ADMIN)):
+    from core import photo_cleanup
+    ids = (payload or {}).get("image_ids")
+    if payload.get("confirm") is not True:
+        raise HTTPException(400, "Please confirm the removal")
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+        raise HTTPException(422, "Select at least one photo")
+    out = await photo_cleanup.trash(ids, admin)
+    _OVERVIEW_CACHE["data"] = None
+    return out
+
+
+@router.post("/admin/image-library/cleanup/restore")
+async def cleanup_restore(payload: Dict[str, Any] = Body(...), admin: Dict[str, Any] = Depends(ADMIN)):
+    from core import photo_cleanup
+    ids = (payload or {}).get("image_ids")
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+        raise HTTPException(422, "Select at least one photo")
+    done = await photo_cleanup.restore(ids, admin)
+    _OVERVIEW_CACHE["data"] = None
+    return {"restored": done}
+
+
 # ── Storage management (read-only reports) ─────────────────────────
 
 ORPHAN_GRACE_DAYS = 7
@@ -410,7 +448,7 @@ async def storage_report(_: Dict[str, Any] = Depends(ADMIN)):
     # older than the grace period, unused by every product and every config link.
     cutoff = time.time() - ORPHAN_GRACE_DAYS * 86400
     orphans, scanned = [], 0
-    async for r in db[lib.LIB].find({"library_created": True, "created_at": {"$lt": cutoff}, "status": {"$ne": "rejected"}},
+    async for r in db[lib.LIB].find({"library_created": True, "created_at": {"$lt": cutoff}, "status": {"$nin": ["rejected", "trashed", "deleted"]}},
                                     {"_id": 0, "id": 1, "ref": 1, "stored_bytes": 1, "created_at": 1}).limit(500):
         scanned += 1
         if await db.products.find_one(lib.ref_query(r["ref"]), {"_id": 1}):

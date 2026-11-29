@@ -56,6 +56,8 @@ const HIDDEN = [
   "sms-gateway", "binding",
   // Nov 2026 — image library + backup & reset (More only).
   "image-library", "data-safety",
+  // Nov 2026 — campaigns & festivals (More only).
+  "campaigns",
 ];
 
 export default function AdminLayout() {

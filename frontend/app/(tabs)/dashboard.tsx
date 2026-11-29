@@ -1,4 +1,5 @@
 import { useCallback, useState, useEffect } from "react";
+import { CampaignBackdrop } from "../../src/campaign";
 import {
   View,
   Text,
@@ -187,6 +188,7 @@ export default function DashboardScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
+      <CampaignBackdrop screen="dashboard" />
       <ScrollView
         contentContainerStyle={styles.container}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}

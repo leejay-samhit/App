@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { CampaignBackdrop } from "../../src/campaign";
 import {
   View,
   Text,
@@ -218,6 +219,7 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
+      <CampaignBackdrop screen="profile" />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <ScrollView
           contentContainerStyle={styles.container}

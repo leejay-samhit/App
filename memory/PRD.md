@@ -3331,3 +3331,11 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - Report: memory/IMAGE_RESET_AND_QUALITY_REPORT_2026-11.md
 - Error sweep (Nov 2026): API sweep 1,135 calls → 0 server errors; friendlyError() for caught errors on 22 screens; product page no longer calls admin-only /vendors/suggest for customers; X-Request-ID on all responses incl. 500s.
 - Photo health: core/photo_health.py, 09:00 + 20:00 IST in-app notification to admins (one per slot across workers), Overview "Photo health" card + Check now. Read-only.
+- Safe photo cleanup (7-day undo, auto purge only if still unused) + vendor Missing photos screen/banner/daily notify (approved vendors). Tests: iso_iter149_cleanup 2/2, test_iter144 10/10.
+- NEXT (awaiting approval): Campaign & Theme system — see memory/CAMPAIGN_SYSTEM_AUDIT_2026-11.md (Phase 1 audit done, build order proposed).
+
+## Campaign system — core (Nov 2026, preview only)
+- Backend: core/campaigns.py + routes/campaigns.py. 56 built-in festivals/seasons/important days (idempotent seed, edits kept); movable dates need admin-entered, verified dates. Statuses draft/scheduled/active/paused/ended; scheduler (lease) auto-starts scheduled and auto-ends expired, restoring the brand palette. Regional targeting by state/pincode (regional ones never re-colour the app). A manual festival theme (e.g. Deepavali) is never replaced/erased by campaigns. Products: only in stock, price>0, approved unblocked vendors; prices never changed. Version history (last 20).
+- Frontend: src/campaign.tsx (banner/backdrop, cached offline, refresh on pincode change), app/admin/campaigns.tsx editor + preview; checkout/cart/wallet/payment/KYC stay plain.
+- Tests: tests/iso_iter150_campaigns.py (3), tests/test_iter151_campaigns_api.py (12) pass. Report iteration_145.
+- NOT done yet: asset library & AI artwork review, merchandising sections beyond banner, analytics, separate Web app parity, real Android check.

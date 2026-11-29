@@ -1,0 +1,47 @@
+{
+  "summary": "Campaign engine tested on live preview with only TEST campaigns that had no colours; both were deleted by id afterwards and the branding palette was checked before and after (unchanged, the manual Deepavali theme is intact). Backend: 10/12 pass. 2 real bugs: an impossible calendar date gives a 500 and breaks the whole admin list, and an 'Activate now' campaign is never served if it also has a future verified date. Vendor missing-photos works (count 6249 = true total, 200 items, newest first). Admin UI flow passes: list, search, New, editor fields, intensity, add date + verified switch, Save, Preview (banner + 30 eligible products), Activate -> scheduled, Activate now -> active, Pause, End with the branded confirm. Customer: CampaignBanner shows only for the matching pincode (515631), not for 110001 or the national default. Shop/Profile/Dashboard/Friends render normally with no campaign and no page errors. Fixed 1 UI bug: 'campaigns' was showing as an extra admin bottom tab. No deprecated packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT /api/admin/campaigns/{id}", "issue": "Dates like 2026-13-45 pass the regex. The update is saved, then get_campaign/window_for crash with datetime.fromisoformat ValueError -> 500. After that GET /api/admin/campaigns returns 500 for every admin, the editor can't open, and if the campaign is active/scheduled the scheduler tick fails every minute. manual_end has the same gap (tick crashes). Fix: in _clean, check every date with datetime.date.fromisoformat (and manual_end too) and return 400.", "priority": "HIGH"},
+      {"endpoint": "core/campaigns.resolve", "issue": "`(window_for(c) or {}).get('live', c.get('activated_manually'))`: when a manually activated campaign also has a verified FUTURE window, window_for returns {live: False}, so the default is never used and /campaigns/active doesn't serve the campaign (status shows ACTIVE, customers see nothing). sync_palette uses `live or activated_manually`, so the palette and the banner disagree. Fix: `w.get('live') or c.get('activated_manually')`.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "Editor save -> sync_palette/_apply_palette", "issue": "Code review, not run on live: the editor always sends colors {primary:'', accent:''}, which is a truthy dict, so a NATIONAL campaign with no colours still runs _apply_palette. That replaces the manual festival theme (branding.festival = Deepavali today) with the campaign. On end, _restore_palette unsets festival, so the manual Deepavali theme and decor/artwork are lost for good. Fix: strip empty colour values in _clean and check `any(top.colors.values())`. Also save and restore the previous `festival` object instead of unsetting it."},
+      {"endpoint": "POST /admin/campaigns/{id}/status activate_now", "issue": "end_date is not checked against today, so a past end date is accepted. The campaign goes live and only ends at the next scheduler tick."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/_layout.tsx HIDDEN", "issue": "campaigns.tsx was not in HIDDEN, so a 7th admin bottom tab 'campaigns' appeared with a fallback icon. FIXED by adding 'campaigns' to HIDDEN; verified the tab is gone.", "testID": "n/a", "priority": "medium"},
+      {"component": "Campaign list row", "issue": "A campaign targeted only by pincodes shows '· all India', because only regions.states is checked (admin/campaigns.tsx:68).", "testID": "camp-<id>", "priority": "low"}
+    ],
+    "integration_issues": [
+      {"flow": "useActiveCampaign (src/campaign.tsx)", "issue": "Fetches /campaigns/active only once per app session (memo). Changing the delivery pincode, or a campaign starting or ending mid-session, doesn't update the banner until the app restarts.", "affected_testIDs": ["campaign-banner"]}
+    ],
+    "design_issues": [
+      {"screen": "CampaignBanner (Shop + admin preview)", "issues": ["At intensity >= 2, heroStrong sets backgroundColor colors.primary (purple), but the title stays textMain (dark) and the subtitle textMuted, so contrast is very low and the subtitle is almost unreadable. Use primaryFg for the text on the strong hero.", "On Shop the banner and product row run edge to edge (x=0..390) with no 16px screen padding, so they don't line up with the other sections."]},
+      {"screen": "Admin campaign editor", "issues": ["On web the date row (2 TextInputs + Switch) is 458px inside a 358px container, so the whole editor shifts sideways. Add minWidth: 0 or flexBasis: 0 to the date inputs."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter151_campaigns_api.py", "/app/test_reports/pytest/iter151.xml"],
+  "action_items": [
+    "Check that every campaign date and manual_end is a real calendar date (date.fromisoformat) and return 400 otherwise. Today an invalid date gives a 500 and breaks GET /admin/campaigns for everyone.",
+    "core/campaigns.resolve: change to `(window_for(c) or {}).get('live') or c.get('activated_manually')` so Activate now is served even when the campaign has a future verified date.",
+    "Drop empty colour strings in _clean and only apply the palette when a colour is actually set. Save and restore the previous manual festival theme, not just unset it, so a campaign can't wipe the Deepavali theme.",
+    "CampaignBanner: use light text (primaryFg) when intensity >= 2, and add horizontal screen padding on Shop.",
+    "useActiveCampaign: refresh when the delivery pincode changes and on app foreground / an interval.",
+    "List row: show pincode targeting instead of 'all India'. Fix the date-row overflow on web."
+  ],
+  "critical_code_review_comments": [
+    "resolve() and sync_palette() use different 'live' rules (see the bug above).",
+    "set_status 'activate' on an ended or paused campaign whose window has passed raises 'No verified date' because window_for returns None. The message is misleading."
+  ],
+  "updated_files": ["/app/frontend/app/admin/_layout.tsx (added 'campaigns' to HIDDEN)", "/app/backend/tests/test_iter151_campaigns_api.py (new)"],
+  "success_rate": {"backend": "83% (10/12)", "frontend": "95%"},
+  "seed_data_creation": "Created TEST Iter151 Campaign (API) and test_ui_iter151_52913 (UI); both deleted by id. Branding settings checked unchanged. No built-in campaigns touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "ADMIN_PASSWORD is in the shell env (also reachable via os.environ inside browser_automation). Test pincode 515631 (Andhra Pradesh) exists in db.pincodes. Branding currently has a manual Deepavali festival theme. Keep TEST campaigns regional (pincodes) so the palette isn't touched. testbuyer lands on /verify-mobile after login but /shop still works.",
+  "rca_of_issue": "500 on bad dates: the DATE regex only checks the shape; datetime.fromisoformat in window_for raises ValueError for month 13, and it runs on every list/get. Activate now hidden: dict.get(key, default) only returns the default when the key is missing, but window_for always sets 'live'."
+}

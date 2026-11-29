@@ -14,6 +14,7 @@
  *  • Mobile-first responsive flex layout — no fixed widths
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CampaignBackdrop, CampaignBanner, refreshCampaign } from "./campaign";
 import {
   View, Text, StyleSheet, ScrollView, FlatList, TouchableOpacity, Image, TextInput,
   ActivityIndicator, Platform,
@@ -227,7 +228,7 @@ export function ShopHome({
   const persistAddress = useCallback(async (a: string, pin?: string, coords?: { lat: number; lng: number } | null) => {
     try {
       await AsyncStorage.setItem(ADDR_KEY, a);
-      if (pin !== undefined) await AsyncStorage.setItem(PIN_KEY, pin);
+      if (pin !== undefined) { await AsyncStorage.setItem(PIN_KEY, pin); refreshCampaign(true); }
       if (coords !== undefined) {
         if (coords) await AsyncStorage.setItem(COORDS_KEY, JSON.stringify(coords));
         else await AsyncStorage.removeItem(COORDS_KEY);
@@ -586,6 +587,7 @@ export function ShopHome({
   // ── Render ─────────────────────────────────────────────────────────────
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <CampaignBackdrop screen="shop" />
       {/* 1. TOP HEADER — delivery + wishlist + cart */}
       {/* Aug 2026 — Removed the extra `insets.top` from paddingTop here.
           The parent screens (app/(tabs)/shop.tsx and app/admin/shop.tsx) already
@@ -1001,6 +1003,9 @@ export function ShopHome({
         ) : (
         <>
           <FadeSlideIn triggerKey={`shop-${refreshTick}-${loading ? "l" : "d"}`}>
+            {!activeCategory || activeCategory === "all" ? (
+              <CampaignBanner onOpenProduct={(id) => router.push(`/product/${id}` as any)} />
+            ) : null}
             <ShopLayoutRenderer
               scope="home"
               category={activeCategory && activeCategory !== "all" ? activeCategory : undefined}
