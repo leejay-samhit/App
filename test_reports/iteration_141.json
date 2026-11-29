@@ -1,0 +1,41 @@
+{
+  "summary": "Retest of the iteration_140 issues on the Image library and Backup & reset screens, at 390x844 and 1280 width, signed in as super admin. All 3 seeded look-alikes were decided through the UI. img_675a… was approved: the result banner shows and the Approve button is hidden afterwards. img_6024… was rejected and replaced by img_9bf3e…: the banner says 'file deleted from storage', and the alternative is now used by 2 products and 2 vendors. img_839a… got a replacement request: the banner says '1 product marked'. CACHE FIX VERIFIED: before rejecting, /api/img/<key> and ?w=360 both returned 200 (cache warmed); right after the reject, '', ?w=360, ?w=360&q=72 and ?w=720 all return 404. Library: 6 columns at 1280 (tiles 201px wide), 2 columns at 390. All chips are 44px tall and every status filter returns only matching photos. Clearing the search box reloads all 248 photos without pressing Enter. Plurals read correctly ('1 product · 1 vendor', '2 products · 2 vendors', '0 products · 0 vendors'). Overview: the 'New photos' label is not truncated, and the separate 'Need a new photo' card (ov-replace) goes from 1 to 2 after the replacement request. Rejected went from 1 to 2 after one rejection, so replacement requests are no longer counted there. Backup & reset: the ds-backup-confirm checkbox toggles on and off, and the Reset button is disabled again when it is unticked. A wrong PIN shows 'Not cleared — Invalid Danger PIN' in the UI and returns 401 from the API. The product count did not change (6,375), so no reset happened. The 400 'No complete backup from the last 24 hours' was checked with an isolated unit call (PIN check patched, fake database), because the real PIN is unknown. Dev has no full backup at all (latest-full job=null). Backend: 9/9 tests pass in the new test_iter144_retest.py and 12/12 in the regression suite test_iter143_image_library.py. 2 UI issues remain: (1) the compare-sheet status pill is still not vertically aligned in the header; (2) at 1280x800 the action buttons are still below the fold. No deprecated Expo packages were found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/system/reset-shop-catalogue", "issue": "Sending backup_skipped=true skips the new 24-hour backup check entirely, and the API accepts that client flag with no extra confirmation. The UI never sends it, but a direct API call can."},
+      {"endpoint": "POST /api/admin/system/reset-shop-catalogue", "issue": "verify_danger_pin has no rate limit or lockout, so the Danger PIN can be brute-forced by an authenticated super admin session."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CompareSheet header status pill", "issue": "Pill is not vertically centred in the header. ui.pill sets alignSelf:'flex-start', which overrides the header's alignItems:'center'. Measured: pill top=8 and height 18 (centre about y=17), but title centre about y=30, so the pill sits on the top edge at both 390 and 1280. Fix: wrap it as <View style={{alignSelf:'center'}}><StatusPill/></View>, or pass a style override. Reference: frontend/src/image-library/compare-sheet.tsx:69, frontend/src/image-library/ui.tsx:50", "testID": "status-*", "priority": "LOW"},
+      {"component": "CompareSheet actions on desktop", "issue": "Hero is capped at 420px tall (verified 1214x420), but the Approve, Reject and Replace buttons come after the alternatives list. At 1280x800 cmp-approve sits at y=919, below the fold. They only become visible at 1080px height, and more alternatives push them further down. Move the action block above the alternatives, or make it a sticky footer.", "testID": "cmp-approve", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Image library → Library", "issues": ["The 'All' filter chip is 43x44, 1px under the 44px minimum width. Add minWidth:44 to ui.chip.", "Hero image at 1280 is a 1214x420 box with the square photo centred, leaving wide cream bars on both sides. Consider also capping the width at 420."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter144_retest.py", "/app/backend/tests/test_iter143_image_library.py", "/app/test_reports/pytest/pytest_iter144.xml"],
+  "action_items": [
+    "Compare sheet: centre the StatusPill in the header (wrap it in a View with alignSelf:'center'). Reference: compare-sheet.tsx:69.",
+    "Compare sheet: render the Approve, Reject and Replace action block before the alternatives list, or as a sticky footer, so the buttons are visible at 1280x800 without scrolling.",
+    "Optional: add minWidth:44 to ui.chip so the 'All' chip meets the touch-target size.",
+    "Optional hardening: require an extra confirmation, such as the super password, when backup_skipped=true is sent to reset-shop-catalogue, and add attempt limiting to the Danger PIN check."
+  ],
+  "critical_code_review_comments": [
+    "routes/images.py drop_photo only clears the cache of the process it runs in. Dev runs 1 uvicorn worker, so this is fine here. With several workers or pods in production, other workers keep serving the deleted photo for up to the 1-hour TTL. Use a shared invalidation, or re-check that the file exists on a cache hit for rejected keys.",
+    "Images are served with 'Cache-Control: immutable, max-age=1y'. Browsers and CDNs that already cached a rejected photo keep showing it. That is acceptable only because products stop referencing the key.",
+    "image-list.tsx search has no stale-response guard. If you type and then clear quickly, an older response can overwrite the newer list.",
+    "In data-safety.tsx the checkbox can still be ticked by hand without downloading anything. The new server-side 24-hour check now covers this."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter144_retest.py (new)"],
+  "success_rate": {"backend": "100% (21/21 incl. regression)", "frontend": "90% (all flows work; 2 open layout issues)"},
+  "seed_data_creation": "None created. Used the main agent's seeded look-alikes: img_675a… approved, img_6024… rejected with alternative img_9bf3e… (file deleted), img_839a… replacement requested. The Review queue is now empty. To retest, reseed with: cd /app/backend && python tests/ui_seed_iter143.py",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin login: h={}; exec(open('/app/tests/iter143_ui_helpers.py').read(), h); await h['login_admin'](page). The frontend env key is EXPO_PUBLIC_BACKEND_URL, not EXPO_BACKEND_URL. Danger PIN '13579086' is WRONG, which makes it safe for 401 tests. Dev has no full backup (GET /admin/backup/latest-full -> job null), so a correct PIN with backup_downloaded=true would get 400. Never send backup_skipped=true with a real PIN. test_iter144_retest.py asserts the post-decision state of the 3 seeded photos; after reseeding, re-run the UI decisions first.",
+  "rca_of_issue": "Pill misalignment: ui.pill has alignSelf:'flex-start' (set for list tiles), which overrides alignItems:'center' on the compare header row."
+}

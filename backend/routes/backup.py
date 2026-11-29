@@ -470,6 +470,11 @@ NEVER_EXPORT = {
     "gsmarena_brand_cache",
     "products_master_cache",
     "ledger_alerts",
+    # Nov 2026 — image BINARIES never go in an app backup (photo files have
+    # their own photo backup parts); one-time sign-in secrets never at all.
+    "image_originals",
+    "ws_tickets",
+    "otp_codes",
 }
 
 # Reference/lookup data that is re-seeded on boot. Skipped by default because

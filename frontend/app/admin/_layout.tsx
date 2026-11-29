@@ -54,6 +54,8 @@ const HIDDEN = [
   "recharge-options",
   // SMS gateway + SIM/Device binding live under More only.
   "sms-gateway", "binding",
+  // Nov 2026 — image library + backup & reset (More only).
+  "image-library", "data-safety",
 ];
 
 export default function AdminLayout() {

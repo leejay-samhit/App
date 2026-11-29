@@ -85,6 +85,11 @@ async def store_embedded_images(body: Dict[str, Any], *, dry_run: bool = False) 
         if err:
             report["rejected"].append({"field": field, "reason": err})
             return None
+        from core.image_library import validate
+        _meta, verr = validate(raw)
+        if verr:
+            report["rejected"].append({"field": field, "reason": verr})
+            return None
         if dry_run:
             report["stored"] += 1
             return src
@@ -93,7 +98,7 @@ async def store_embedded_images(body: Dict[str, Any], *, dry_run: bool = False) 
             report["rejected"].append({"field": field, "reason": "image could not be converted"})
             return None
         report["stored"] += 1
-        return await store_bytes(data, ctype)
+        return await store_bytes(data, ctype, original=raw, vendor_id=body.get("vendor_id"))
 
     if "image_url" in body:
         body["image_url"] = await one(body.get("image_url"), "cover")

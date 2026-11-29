@@ -397,6 +397,7 @@ ADMIN_AREAS: Dict[str, Any] = {
     "products_manager": [
         "/admin/products", "/admin/product", "/admin/catalogue", "/admin/supplier-formats", "/admin/moderation", "/admin/bulk-products", "/admin/categories",
         "/admin/shop-categories", "/admin/brands", "/admin/ai-tools", "/admin/master-products",
+        "/admin/image-library",
         # The product list's "Filter by vendor" picker reads the vendor
         # roster — read-only, so no vendor can be approved or edited here.
         "GET /admin/vendors",

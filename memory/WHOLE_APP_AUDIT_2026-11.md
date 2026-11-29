@@ -1,0 +1,40 @@
+# Slangcart — Phase 1 whole-application audit (Nov 2026, development)
+
+Status: **audit only, nothing implemented from this list yet — awaiting approval.**
+Production memory diagnosis: requested read-only from the deployment agent (results reported separately).
+
+## Environment facts (dev, verified)
+- One FastAPI process: `uvicorn server:app --workers 1` (dev uses `--reload`), Motor/MongoDB, Expo frontend.
+  - Customer requests and ALL background jobs share this one process and event loop.
+- Dev memory (64 GB host): expo/metro 516 MB, mongod 462 MB, backend about 110 MB.
+  - The OS page cache (36 GB "buff/cache") is reclaimable and is not application memory.
+- Largest dev collections by storage: db_snapshot_chunks 737 MB (old in-app snapshots), product_image_files 66 MB, image_originals 24 MB, stock_movements 17 MB.
+
+## Findings
+
+| # | Module | Issue | Sev. | Evidence | Root cause | Recommendation | Risk | Test |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Background jobs | 23 `asyncio.create_task` / `ensure_future` sites, with no shared worker limit, queue or priority. Backup packing, restore test, image backfill, photo recovery, catalogue import and image downloads can all run at once inside the customer-serving process. | High | grep of server.py/routes/core | No job scheduler | One bounded job runner: max N heavy jobs, one per kind, priority below customer traffic, checkpoints, resume after restart, admin pause/resume. | Low (jobs already persist status) | Run backup + import + browsing together; measure p95 latency and CPU |
+| 2 | Image pipeline | Pillow decode / resize / pHash / validate run **synchronously inside async functions**, blocking the event loop (about 40 ms per 1600 px photo; 400 photos ≈ 17 s blocked). | High | profile in tests/perf_iter143.py (`_normalise_bytes` 16.9 s of 59 s) | CPU work on the loop | Move to `asyncio.to_thread` through a small process/thread pool (2 workers). | Low | Same perf script plus a browsing latency probe during the import |
+| 3 | Backup restore / restore test | `ijson.kvitems` materialises each collection's whole row list in memory (products, chat_messages, notifications). | High | routes/backup.py `_run`, routes/data_safety.py | Per-collection, not per-batch, parsing | Stream items in 500-row batches (`ijson.items` per collection prefix); free each batch. | Medium (restore code) | Restore of the 113k-record isolated copy; peak RSS before and after |
+| 4 | Restore test | Live products are read with `to_list(None)` for the link comparison. | Medium | data_safety.py | Unbounded read | Compare streaming hashes per batch, sorted by id. | Low | Restore test on 10k+ products |
+| 5 | DB reads | 10 unbounded `to_list(None)` and 9 `find({})` full scans in server/routes/core. | Medium | grep | Historic code | Review each: paginate or project, and add `.limit` where the result feeds the UI. | Low–Med | Per-endpoint before/after timing |
+| 6 | Storage | db_snapshot_chunks: 737 MB in dev; production size unknown. | Medium | collstats | Legacy in-app snapshots kept forever | Report production size; offer an admin-confirmed cleanup after a verified file backup (no automatic deletion). | High if wrong, so admin-confirmed only | Count/size before and after in dev |
+| 7 | Image originals | Originals are stored in Mongo next to the optimised copy (doubles photo storage, up to 8 MB each). | Medium | image_originals 24 MB dev | Requirement to keep originals | Keep, but add a setting: originals on/off, max size; include them in the media backup. | Low | Storage growth on a 10k import |
+| 8 | Whole Application Reset | Deletes the central image library and photo files without checking that a media (photo) backup exists or showing recoverability. | **High** (data safety) | server.py wipe-all | Not designed yet | Pre-check screen: asset count and size, last photo-backup status, "photos recoverable: yes/no", extra explicit confirmation, audit entry. | Low | Isolated-DB wipe test |
+| 9 | Danger PIN | No attempt limit on wipe-all / account reset (added only to the catalogue reset). | Medium | server.py | — | Same 5-in-15-min lockout on all Danger-PIN actions. | Low | Wrong-PIN loop gets 429 |
+| 10 | Image caches | Hot URL cache and image byte cache are per process; with several workers a rejected photo can be served for up to 1 h by other workers. | Low | images.py | In-memory caches | Short TTL check against `image_library.status` for rejected keys, or a shared version stamp in Mongo. | Low | Multi-worker test |
+| 11 | Look-alike review | A pending look-alike stays visible in the Shop until decided. | Low | design choice | Shop serving unchanged by request | Optionally hide pending look-alikes on product pages only (Shop loading untouched). | Medium (shop behaviour) | Shop regression |
+| 12 | Media backup | Photos live in Mongo (`product_image_files`). Photo backup parts exist but are manual; no inventory/integrity job. | Medium | backup.py photo parts | — | Media inventory + integrity check job. AWS S3 cost comparison: needs your expected photo count and monthly traffic; no migration without approval. | Low | Inventory on dev |
+| 13 | Monitoring | No per-job CPU/RAM/latency metrics, so "which job caused 100% CPU" cannot be proven. | Medium | — | — | Lightweight job metrics (start/end, docs/s, process RSS) on the admin Jobs screen. | Low | — |
+| 14 | Colab | The notebook link is private (Google sign-in page). | Blocker for the Colab item | crawl result | — | You upload the `.ipynb`. | — | — |
+| 15 | Test infra | The container has 1,024 local ports; one older suite exhausts them (not an app bug). | Low | Errno 99 | Env | Reuse HTTP sessions in tests. | None | — |
+
+Already done and verified in earlier rounds (not repeated here): central image library, URL + SHA-256 dedupe, look-alike review UI, compression, backup restore test, catalogue reset, chat socket hardening, SIM/device sign-out, and the Shop Back-navigation fix.
+
+## Proposed order (after approval)
+1. #2 and #1 — non-blocking image work + bounded job runner with priorities. These are the biggest CPU/latency wins.
+2. #3 and #4 — streaming restore / restore test (memory).
+3. #8 and #9 — Whole-reset media safeguard + PIN lockout.
+4. #5 and #13 — query clean-up + job metrics, with before/after numbers.
+5. #6, #7 and #12 — storage clean-up (admin-confirmed) and the media inventory; S3 comparison once traffic figures are given.

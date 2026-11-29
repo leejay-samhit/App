@@ -60,6 +60,12 @@ def _cache_drop(key: str) -> None:
         _cache_bytes -= len(old[1])
 
 
+def drop_photo(key: str) -> None:
+    """Forget every cached size of one photo (entries are `key|w|q`)."""
+    for k in [k for k in _CACHE if k == key or k.startswith(key + "|")]:
+        _cache_drop(k)
+
+
 def _cache_put(key: str, data: bytes, ctype: str) -> None:
     global _cache_bytes
     if len(data) > _CACHE_MAX_BYTES // 4:

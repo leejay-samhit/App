@@ -3310,3 +3310,12 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - use-list-window-restore.ts: grids (shop home + category) repaint visible rows on return (fixes empty grid after mid-scroll tap).
 - services.tsx passes forcedMode so the Shop tab keeps its state/scroll when switching tabs.
 - Web verified (iteration_136–139). Native Android not yet verified on device.
+
+## Nov 2026 — Image library, look-alike review, compression, backup & reset (dev only)
+- core/image_library.py + hooks in core/image_store.py; routes/image_library.py; routes/data_safety.py
+- Admin screens: /admin/image-library (Overview/Review/Library + compare sheet), /admin/data-safety (backup + restore test, whole reset link, shop catalogue reset)
+- Report: memory/IMAGE_LIBRARY_REPORT_2026-11.md. Tests: test_iter143_image_library.py (12), iso_iter143_backup_reset.py (4, isolated DB referral_ecom_iso on :8002)
+
+## Nov 2026 — Whole-app audit (Phase 1) — awaiting approval
+- memory/WHOLE_APP_AUDIT_2026-11.md (15 findings, proposed order). Production memory diagnosis sent read-only to deployer (request 3ac0c893).
+- Last fixes: compare-sheet actions above alternatives, pill centred, chip min width, Danger-PIN lockout on catalogue reset, catalogue reset requires a server-side full backup <24h.

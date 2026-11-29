@@ -161,6 +161,30 @@ export default function More() {
                 wipe — the owner's rule: nothing is destroyed without a
                 restorable file in hand. */}
             <TouchableOpacity
+              onPress={() => router.push("/admin/image-library" as any)}
+              style={[styles.dangerRow, { borderColor: colors.primary, borderWidth: 1 }]}
+              testID="more-image-library"
+            >
+              <View style={[styles.dangerIcon, { backgroundColor: colors.primary }]}><Feather name="layers" size={16} color="#fff" /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.dangerText, { color: colors.textMain }]}>Image library</Text>
+                <Text style={styles.dangerHint}>All shop photos in one place: duplicates, look-alike review, compression.</Text>
+              </View>
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => router.push("/admin/data-safety" as any)}
+              style={[styles.dangerRow, { borderColor: colors.primary, borderWidth: 1 }]}
+              testID="more-data-safety"
+            >
+              <View style={[styles.dangerIcon, { backgroundColor: colors.primary }]}><Feather name="shield" size={16} color="#fff" /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.dangerText, { color: colors.textMain }]}>Backup & reset</Text>
+                <Text style={styles.dangerHint}>Complete backup with restore test, whole-app reset, shop catalogue reset.</Text>
+              </View>
+              <Feather name="chevron-right" size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+            <TouchableOpacity
               onPress={() => router.push("/admin/photo-recovery" as any)}
               style={[styles.dangerRow, { borderColor: colors.primary, borderWidth: 1 }]}
               testID="more-photo-recovery"

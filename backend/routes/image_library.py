@@ -1,0 +1,371 @@
+"""Admin → Image library (Nov 2026).
+
+Overview counts, library browser, look-alike review (approve / reject with an
+approved alternative / request replacement), settings and the background
+backfill that registers photos stored before the library existed.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+import uuid
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
+
+from core import image_library as lib
+from core.db import db
+from core.security import require_admin_role
+
+router = APIRouter(tags=["image-library"])
+ADMIN = require_admin_role("super_admin", "products_manager")
+_OVERVIEW_CACHE: Dict[str, Any] = {"at": 0.0, "data": None}
+
+
+def _pub(doc: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in doc.items() if k not in ("_id", "phash_bands", "history")}
+
+
+async def _shared_counts() -> Dict[str, int]:
+    """Photos used by 2+ vendors (one aggregation, cached with the overview)."""
+    pipe = [
+        {"$project": {"vendor_id": 1, "imgs": {"$setUnion": [{"$ifNull": ["$images", []]}, [{"$ifNull": ["$image_url", ""]}]]}}},
+        {"$unwind": "$imgs"},
+        {"$match": {"imgs": {"$regex": "^/api/img/"}}},
+        {"$group": {"_id": "$imgs", "vendors": {"$addToSet": "$vendor_id"}, "products": {"$sum": 1}}},
+        {"$project": {"v": {"$size": "$vendors"}, "products": 1}},
+        {"$group": {"_id": None, "shared": {"$sum": {"$cond": [{"$gt": ["$v", 1]}, 1, 0]}},
+                    "refs": {"$sum": "$products"}, "used": {"$sum": 1}}},
+    ]
+    rows = await db.products.aggregate(pipe, allowDiskUse=True).to_list(1)
+    r = rows[0] if rows else {}
+    return {"shared_across_vendors": r.get("shared", 0), "product_references": r.get("refs", 0), "images_in_use": r.get("used", 0)}
+
+
+@router.get("/admin/image-library/overview")
+async def overview(_: Dict[str, Any] = Depends(ADMIN)):
+    if _OVERVIEW_CACHE["data"] and time.time() - _OVERVIEW_CACHE["at"] < 30:
+        return _OVERVIEW_CACHE["data"]
+    by_status = {s: 0 for s in lib.STATUSES}
+    async for r in db[lib.LIB].aggregate([{"$group": {"_id": "$status", "n": {"$sum": 1}}}]):
+        by_status[r["_id"] or "approved"] = r["n"]
+    sizes = await db[lib.LIB].aggregate([{"$group": {"_id": None, "o": {"$sum": "$original_bytes"}, "s": {"$sum": "$stored_bytes"}}}]).to_list(1)
+    st = await db.app_state.find_one({"_id": "image_library_stats"}) or {}
+    repeated = await db.image_assets.aggregate([{"$match": {"seen": {"$gt": 1}}},
+                                                {"$group": {"_id": None, "urls": {"$sum": 1}, "repeats": {"$sum": {"$subtract": ["$seen", 1]}}}}]).to_list(1)
+    rep = repeated[0] if repeated else {}
+    data = {
+        "unique_images": sum(by_status.values()),
+        "stored_files": await db.product_image_files.estimated_document_count(),
+        "registered_urls": await db.image_assets.estimated_document_count(),
+        "failed_urls": await db.image_assets.count_documents({"ok": False}),
+        "repeated_urls": rep.get("urls", 0),
+        "repeated_url_hits": rep.get("repeats", 0),
+        "exact_duplicates_prevented": int(st.get("content_duplicates", 0)),
+        "url_reuses": int(st.get("url_reused", 0)),
+        "new_images_processed": int(st.get("new_images", 0)),
+        "by_status": by_status,
+        "original_bytes": (sizes[0]["o"] if sizes else 0),
+        "stored_bytes": (sizes[0]["s"] if sizes else 0),
+        "compression_saved_bytes": max(0, (sizes[0]["o"] - sizes[0]["s"]) if sizes else 0),
+        "needs_replacement_products": await db[lib.FLAGS].count_documents({"status": "needs_replacement"}),
+        "unregistered_files": max(0, await db.product_image_files.estimated_document_count() - sum(by_status.values())),
+        **(await _shared_counts()),
+        "settings": await lib.get_settings(),
+    }
+    _OVERVIEW_CACHE.update(at=time.time(), data=data)
+    return data
+
+
+async def _first_product(ref: str) -> Optional[Dict[str, Any]]:
+    return await db.products.find_one(lib.ref_query(ref), {"_id": 0, "id": 1, "name": 1, "category": 1, "vendor_id": 1})
+
+
+@router.get("/admin/image-library/items")
+async def list_items(status: Optional[str] = None, q: Optional[str] = None,
+                     page: int = Query(1, ge=1, le=10000), limit: int = Query(30, ge=1, le=60),
+                     _: Dict[str, Any] = Depends(ADMIN)):
+    query: Dict[str, Any] = {}
+    if status:
+        if status not in lib.STATUSES:
+            raise HTTPException(400, "unknown status")
+        query["status"] = status
+    if q and q.strip():
+        s = q.strip()[:120]
+        ors: List[Dict[str, Any]] = [{"id": s}, {"key": {"$regex": "^" + re.escape(s)}}, {"first_source_url": s}]
+        asset = await db.image_assets.find_one({"source_url": s}, {"_id": 0, "ref": 1})
+        if asset and asset.get("ref"):
+            ors.append({"ref": asset["ref"]})
+        refs = set()
+        async for p in db.products.find({"name": {"$regex": re.escape(s), "$options": "i"}},
+                                        {"_id": 0, "image_url": 1, "images": 1}).limit(60):
+            for r in [p.get("image_url"), *(p.get("images") or [])]:
+                if isinstance(r, str) and r.startswith("/api/img/"):
+                    refs.add(r)
+        if refs:
+            ors.append({"ref": {"$in": list(refs)}})
+        query["$or"] = ors
+    total = await db[lib.LIB].count_documents(query)
+    rows = await db[lib.LIB].find(query, {"_id": 0, "phash_bands": 0}).sort("created_at", -1) \
+        .skip((page - 1) * limit).limit(limit).to_list(limit)
+
+    async def enrich(r):
+        refs = await lib.references(r["ref"], limit=1)
+        r["references"] = refs["count"]
+        r["vendor_count"] = refs["vendor_count"]
+        r["product"] = refs["products"][0] if refs["products"] else None
+        return r
+    rows = await asyncio.gather(*[enrich(r) for r in rows])
+    return {"items": rows, "total": total, "page": page, "limit": limit}
+
+
+async def _alternatives(doc: Dict[str, Any], refs: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Approved photos that could stand in for this one: its look-alike
+    candidates, other photos of the same products, and photos of products
+    with the same name / catalogue id."""
+    seen, out = {doc["ref"]}, []
+
+    async def add(ref: str, why: str, similarity: Optional[float] = None):
+        if ref in seen:
+            return
+        seen.add(ref)
+        row = await db[lib.LIB].find_one({"ref": ref, "status": "approved"}, {"_id": 0, "phash_bands": 0})
+        if not row or not await db.product_image_files.find_one({"_id": row["key"]}, {"_id": 1}):
+            return
+        u = await lib.references(ref, limit=1)
+        out.append({**row, "reason": why, "similarity": similarity, "references": u["count"],
+                    "vendor_count": u["vendor_count"], "product": u["products"][0] if u["products"] else None})
+
+    for c in doc.get("candidates") or []:
+        await add(c["ref"], "looks alike", c.get("similarity"))
+    names = set()
+    for p in refs["products"][:20]:
+        full = await db.products.find_one({"id": p["id"]}, {"_id": 0, "images": 1, "image_url": 1, "name": 1, "catalogue_id": 1})
+        if not full:
+            continue
+        names.add(full.get("name"))
+        for r in [full.get("image_url"), *(full.get("images") or [])]:
+            if isinstance(r, str) and r.startswith("/api/img/"):
+                await add(r, "other photo of the same product")
+    for name in [n for n in names if n][:5]:
+        async for p in db.products.find({"name": name}, {"_id": 0, "image_url": 1, "images": 1}).limit(10):
+            for r in [p.get("image_url"), *(p.get("images") or [])]:
+                if isinstance(r, str) and r.startswith("/api/img/"):
+                    await add(r, "same product name, other listing")
+        if len(out) >= 12:
+            break
+    return out[:12]
+
+
+async def _get(image_id: str) -> Dict[str, Any]:
+    doc = await db[lib.LIB].find_one({"id": image_id}, {"_id": 0, "phash_bands": 0})
+    if not doc:
+        raise HTTPException(404, "Image not found")
+    return doc
+
+
+@router.get("/admin/image-library/items/{image_id}")
+async def item_detail(image_id: str, _: Dict[str, Any] = Depends(ADMIN)):
+    doc = await _get(image_id)
+    refs = await lib.references(doc["ref"])
+    history = await db[lib.AUDIT].find({"image_id": image_id}, {"_id": 0}).sort("at", -1).limit(30).to_list(30)
+    asset_urls = await db.image_assets.find({"ref": doc["ref"]}, {"_id": 0, "source_url": 1, "seen": 1}).limit(10).to_list(10)
+    return {"image": doc, "references": refs, "alternatives": await _alternatives(doc, refs),
+            "source_urls": asset_urls, "history": history,
+            "file_exists": bool(await db.product_image_files.find_one({"_id": doc["key"]}, {"_id": 1}))}
+
+
+@router.post("/admin/image-library/items/{image_id}/approve")
+async def approve(image_id: str, payload: Dict[str, Any] = Body(default={}), admin: Dict[str, Any] = Depends(ADMIN)):
+    doc = await _get(image_id)
+    if doc["status"] == "rejected":
+        raise HTTPException(409, "A rejected photo cannot be approved again; upload it again instead.")
+    await db[lib.LIB].update_one({"id": image_id}, {"$set": {"status": "approved", "updated_at": time.time(),
+                                                              "reviewed_by": admin["id"], "reviewed_at": time.time()}})
+    await db[lib.FLAGS].delete_many({"image_id": image_id})
+    await lib.audit(image_id, "approved", admin, note=(payload.get("note") or "")[:300], previous=doc["status"])
+    _OVERVIEW_CACHE["data"] = None
+    return {"ok": True, "status": "approved"}
+
+
+@router.post("/admin/image-library/items/{image_id}/request-replacement")
+async def request_replacement(image_id: str, payload: Dict[str, Any] = Body(default={}), admin: Dict[str, Any] = Depends(ADMIN)):
+    doc = await _get(image_id)
+    reason = (payload.get("reason") or "").strip()[:300]
+    if not reason:
+        raise HTTPException(400, "Please give a reason")
+    await db[lib.LIB].update_one({"id": image_id}, {"$set": {"status": "needs_replacement", "updated_at": time.time()}})
+    refs = await lib.references(doc["ref"], limit=5000)
+    for p in refs["products"]:
+        await db[lib.FLAGS].update_one({"product_id": p["id"]}, {"$set": {
+            "product_id": p["id"], "vendor_id": p.get("vendor_id"), "image_id": image_id,
+            "status": "needs_replacement", "reason": reason, "at": time.time()}}, upsert=True)
+    await lib.audit(image_id, "replacement_requested", admin, reason=reason, products=refs["count"])
+    _OVERVIEW_CACHE["data"] = None
+    return {"ok": True, "status": "needs_replacement", "products_flagged": refs["count"]}
+
+
+@router.post("/admin/image-library/items/{image_id}/reject")
+async def reject(image_id: str, payload: Dict[str, Any] = Body(...), admin: Dict[str, Any] = Depends(ADMIN)):
+    """Reject a photo. With `replacement_image_id` every product using it is
+    switched to that approved photo; without one, the photo is taken off the
+    products and they are flagged as needing a replacement. The file is
+    deleted only when nothing references it any more, nothing else uses the
+    link, and this library created it."""
+    doc = await _get(image_id)
+    reason = (payload.get("reason") or "").strip()[:300]
+    if not reason:
+        raise HTTPException(400, "Please give a rejection reason")
+    if payload.get("confirm") is not True:
+        raise HTTPException(400, "Confirm the change first")
+    if doc["status"] == "rejected":
+        raise HTTPException(409, "Already rejected")
+    rep = None
+    if payload.get("replacement_image_id"):
+        rep = await db[lib.LIB].find_one({"id": payload["replacement_image_id"], "status": "approved"}, {"_id": 0})
+        if not rep or rep["id"] == image_id or not await db.product_image_files.find_one({"_id": rep["key"]}, {"_id": 1}):
+            raise HTTPException(400, "The replacement must be a different, approved photo that still exists")
+    old = doc["ref"]
+    updated, flagged = 0, 0
+    async for p in db.products.find(lib.ref_query(old), {"_id": 0, "id": 1, "vendor_id": 1, "image_url": 1, "images": 1}):
+        imgs = [x for x in (p.get("images") or [])]
+        new_imgs: List[Any] = []
+        for x in imgs:
+            y = (rep["ref"] if rep else None) if x == old else x
+            if y and y not in new_imgs:
+                new_imgs.append(y)
+        cover = p.get("image_url")
+        if cover == old:
+            cover = rep["ref"] if rep else (new_imgs[0] if new_imgs else "")
+        await db.products.update_one({"id": p["id"]}, {"$set": {"images": new_imgs, "image_url": cover}})
+        updated += 1
+        if not rep:
+            flagged += 1
+            await db[lib.FLAGS].update_one({"product_id": p["id"]}, {"$set": {
+                "product_id": p["id"], "vendor_id": p.get("vendor_id"), "image_id": image_id,
+                "status": "needs_replacement", "reason": reason, "at": time.time()}}, upsert=True)
+    # Re-importing the same link must not bring the rejected photo back.
+    await db.image_assets.update_many({"ref": old}, {"$set": {"ok": False, "error": "rejected by an admin", "ref": None}})
+    from core.image_store import forget_ref
+    forget_ref(old)
+    remaining = await db.products.count_documents(lib.ref_query(old))
+    file_deleted, kept = False, ""
+    if remaining:
+        kept = f"still used by {remaining} product(s)"
+    elif not doc.get("library_created"):
+        kept = "stored before the image library existed — ownership uncertain, file kept"
+    elif await lib.referenced_elsewhere(old):
+        kept = "link is used outside the shop catalogue (banner / layout / profile)"
+    else:
+        await db.product_image_files.delete_one({"_id": doc["key"]})
+        for s in doc.get("original_sha256s") or []:
+            if not await db[lib.LIB].count_documents({"original_sha256s": s, "id": {"$ne": image_id}}):
+                await db[lib.ORIGINALS].delete_one({"_id": s, "image_id": image_id})
+        try:
+            from routes.images import drop_photo
+            drop_photo(doc["key"])
+        except Exception:
+            pass
+        file_deleted = True
+    await db[lib.LIB].update_one({"id": image_id}, {"$set": {
+        "status": "rejected", "rejected_reason": reason, "replaced_by": rep["id"] if rep else None,
+        "file_deleted": file_deleted, "kept_reason": kept or None,
+        "updated_at": time.time(), "reviewed_by": admin["id"], "reviewed_at": time.time()}})
+    await lib.audit(image_id, "rejected", admin, reason=reason, replacement=rep["id"] if rep else None,
+                    products_updated=updated, products_flagged=flagged, file_deleted=file_deleted, kept=kept)
+    try:
+        from routes.products_public import bust_products_public_caches
+        bust_products_public_caches()
+    except Exception:
+        pass
+    _OVERVIEW_CACHE["data"] = None
+    return {"ok": True, "status": "rejected", "products_updated": updated, "products_needing_replacement": flagged,
+            "replacement": rep["id"] if rep else None, "file_deleted": file_deleted, "kept_reason": kept}
+
+
+@router.get("/admin/image-library/settings")
+async def get_settings(_: Dict[str, Any] = Depends(ADMIN)):
+    return await lib.get_settings()
+
+
+@router.put("/admin/image-library/settings")
+async def put_settings(payload: Dict[str, Any] = Body(...), admin: Dict[str, Any] = Depends(require_admin_role("super_admin"))):
+    upd: Dict[str, Any] = {}
+    if "threshold_bits" in payload:
+        t = payload["threshold_bits"]
+        if not isinstance(t, int) or not 0 <= t <= lib.MAX_THRESHOLD:
+            raise HTTPException(400, f"threshold_bits must be 0–{lib.MAX_THRESHOLD}")
+        upd["threshold_bits"] = t
+    if "review_enabled" in payload:
+        upd["review_enabled"] = bool(payload["review_enabled"])
+    await db.app_settings.update_one({"_id": lib.SETTINGS_ID}, {"$set": upd}, upsert=True)
+    await lib.audit("-", "settings_changed", admin, **upd)
+    _OVERVIEW_CACHE["data"] = None
+    return await lib.get_settings()
+
+
+@router.get("/admin/image-library/flags")
+async def flags(_: Dict[str, Any] = Depends(ADMIN)):
+    rows = await db[lib.FLAGS].find({"status": "needs_replacement"}, {"_id": 0}).sort("at", -1).limit(200).to_list(200)
+    for r in rows:
+        r["product"] = await db.products.find_one({"id": r["product_id"]}, {"_id": 0, "id": 1, "name": 1, "category": 1})
+    return {"items": rows}
+
+
+# ── Background backfill ─────────────────────────────────────────────
+
+async def _backfill(job_id: str) -> None:
+    done = new = failed = 0
+    last = time.time()
+    try:
+        known = set(await db[lib.LIB].distinct("key"))
+        async for f in db.product_image_files.find({}, {"_id": 1, "content_type": 1}).batch_size(20):
+            k = f["_id"]
+            if k in known:
+                done += 1
+                continue
+            try:
+                full = await db.product_image_files.find_one({"_id": k}, {"data": 1, "content_type": 1})
+                if full and full.get("data"):
+                    await lib.register(k, bytes(full["data"]), full.get("content_type") or "image/jpeg",
+                                       origin="backfill", review=False)
+                    new += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+            done += 1
+            if time.time() - last > 1.5:
+                last = time.time()
+                row = await db.image_jobs.find_one({"id": job_id}, {"status": 1})
+                if row and row.get("status") == "cancelled":
+                    return
+                await db.image_jobs.update_one({"id": job_id}, {"$set": {"processed": done, "new": new, "failed": failed}})
+                await asyncio.sleep(0)
+        await db.image_jobs.update_one({"id": job_id}, {"$set": {
+            "status": "completed", "processed": done, "new": new, "failed": failed, "finished_at": time.time()}})
+    except Exception as e:  # noqa: BLE001
+        await db.image_jobs.update_one({"id": job_id}, {"$set": {"status": "failed", "error": str(e)[:300],
+                                                                  "processed": done, "new": new, "failed": failed}})
+    _OVERVIEW_CACHE["data"] = None
+
+
+@router.post("/admin/image-library/jobs/backfill")
+async def start_backfill(admin: Dict[str, Any] = Depends(ADMIN)):
+    running = await db.image_jobs.find_one({"kind": "backfill", "status": "running", "updated_hint": {"$gt": time.time() - 600}})
+    if running:
+        raise HTTPException(409, "Already running")
+    job_id = str(uuid.uuid4())
+    await db.image_jobs.insert_one({"id": job_id, "kind": "backfill", "status": "running", "started_at": time.time(),
+                                    "updated_hint": time.time(), "by": admin["id"],
+                                    "total": await db.product_image_files.estimated_document_count(),
+                                    "processed": 0, "new": 0, "failed": 0})
+    asyncio.create_task(_backfill(job_id))
+    return {"job_id": job_id}
+
+
+@router.get("/admin/image-library/jobs")
+async def jobs(_: Dict[str, Any] = Depends(ADMIN)):
+    rows = await db.image_jobs.find({}, {"_id": 0}).sort("started_at", -1).limit(10).to_list(10)
+    return {"jobs": rows}

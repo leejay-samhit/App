@@ -59,6 +59,7 @@ import httpx
 from bson.binary import Binary
 
 from core.db import db
+from core import image_library
 
 log = logging.getLogger("image_store")
 
@@ -371,6 +372,22 @@ def _normalise_bytes(raw: bytes) -> Tuple[Optional[bytes], str, str]:
         if getattr(img, "is_animated", False):
             return raw, sniffed, ext or "gif"     # keep animated GIF/WEBP intact
         img = ImageOps.exif_transpose(img)
+        has_alpha = img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info)
+        if has_alpha and img.convert("RGBA").getextrema()[3][0] < 255:
+            # Nov 2026 — keep transparency: real see-through pixels are kept as
+            # WebP with alpha (Android, iOS and web all render it) instead of
+            # being flattened onto white.
+            rgba = img.convert("RGBA")
+            w, h = rgba.size
+            if max(w, h) > MAX_DIM:
+                r = MAX_DIM / max(w, h)
+                rgba = rgba.resize((max(1, int(w * r)), max(1, int(h * r))), Image.LANCZOS)
+            buf = io.BytesIO()
+            rgba.save(buf, format="WEBP", quality=90, method=4)
+            out = buf.getvalue()
+            if len(out) >= len(raw) and max(w, h) <= MAX_DIM and ext in ("png", "webp"):
+                return raw, sniffed, ext
+            return out, "image/webp", "webp"
         if img.mode not in ("RGB", "L"):
             bg = Image.new("RGB", img.size, (255, 255, 255))
             conv = img.convert("RGBA")
@@ -393,7 +410,47 @@ def _normalise_bytes(raw: bytes) -> Tuple[Optional[bytes], str, str]:
     return out, "image/jpeg", "jpg"
 
 
+_URL_HOT: Dict[str, Tuple[str, float]] = {}
+_URL_HOT_TTL = 30.0
+_PENDING_SEEN: Dict[str, int] = {}
+_PENDING_AT = [0.0]
+
+
+def _remember(url: str, ref: str) -> None:
+    if len(_URL_HOT) > 20000:
+        _URL_HOT.clear()
+    _URL_HOT[url] = (ref, time.monotonic())
+
+
+def forget_ref(ref: str) -> None:
+    """Drop cached links that resolve to `ref` (called when it is rejected)."""
+    for u in [u for u, (r, _t) in _URL_HOT.items() if r == ref]:
+        _URL_HOT.pop(u, None)
+
+
+def _count_repeat(url: str) -> None:
+    """Repeated-link counters are written in batches, not once per hit."""
+    _PENDING_SEEN[url] = _PENDING_SEEN.get(url, 0) + 1
+    now = time.monotonic()
+    if sum(_PENDING_SEEN.values()) >= 500 or now - _PENDING_AT[0] > 3:
+        _PENDING_AT[0] = now
+        batch = dict(_PENDING_SEEN)
+        _PENDING_SEEN.clear()
+        asyncio.ensure_future(_flush_seen(batch))
+
+
+async def _flush_seen(batch: Dict[str, int]) -> None:
+    from pymongo import UpdateOne
+    try:
+        await db.image_assets.bulk_write([UpdateOne({"source_url": u}, {"$inc": {"seen": n}}) for u, n in batch.items()], ordered=False)
+        await image_library.bump("url_reused", sum(batch.values()))
+    except Exception as e:  # noqa: BLE001
+        log.warning("repeat counters not saved: %s", e)
+
+
 async def _record(url: str, ref: str, ok: bool, error: str, size: int) -> None:
+    if ok and ref:
+        _remember(url, ref)
     await db.image_assets.update_one(
         {"source_url": url},
         {"$set": {
@@ -403,7 +460,7 @@ async def _record(url: str, ref: str, ok: bool, error: str, size: int) -> None:
             "error": error or None,
             "bytes": size,
             "updated_at": time.time(),
-        }, "$setOnInsert": {"created_at": time.time()}},
+        }, "$setOnInsert": {"created_at": time.time()}, "$inc": {"seen": 1}},
         upsert=True,
     )
 
@@ -419,7 +476,20 @@ async def persist_external_image(url: str) -> Tuple[Optional[str], str]:
         return None, "empty url"
     if not needs_persisting(url):
         return url, ""                     # already ours / not fetchable
+    # Nov 2026 — the same URL arriving 100 times at once (one JSON file, many
+    # vendors) is fetched ONCE; the others wait and then reuse the result.
+    async with image_library.lock_for("url:" + url):
+        return await _persist_external_locked(url)
 
+
+async def _persist_external_locked(url: str) -> Tuple[Optional[str], str]:
+    # Hot path for a link repeated across a big JSON file: a link verified in
+    # the last few seconds is answered from memory (no database round trips);
+    # its repeat counter is written in batches.
+    hot = _URL_HOT.get(url)
+    if hot and time.monotonic() - hot[1] < _URL_HOT_TTL:
+        _count_repeat(url)
+        return hot[0], ""
     # Dedupe: this exact source was imported before.
     try:
         hit = await db.image_assets.find_one({"source_url": url}, {"_id": 0, "ref": 1, "ok": 1})
@@ -431,6 +501,8 @@ async def persist_external_image(url: str) -> Tuple[Optional[str], str]:
         k = hit["ref"][len(REF_PREFIX):].split("?")[0]
         try:
             if await db[FILES].find_one({"_id": k}, {"_id": 1}):
+                _remember(url, hit["ref"])
+                _count_repeat(url)
                 return hit["ref"], ""
         except Exception:
             return hit["ref"], ""
@@ -439,6 +511,17 @@ async def persist_external_image(url: str) -> Tuple[Optional[str], str]:
     if raw is None:
         await _record(url, "", False, err, 0)
         return None, err
+    meta, verr = image_library.validate(raw, MAX_DOWNLOAD_BYTES)
+    if meta is None:
+        await _record(url, "", False, verr, len(raw))
+        return None, verr
+    ref, err = await _reuse_same_content(raw)
+    if err:
+        await _record(url, "", False, err, len(raw))
+        return None, err
+    if ref:
+        await _record(url, ref, True, "", len(raw))
+        return ref, ""
 
     data, ctype, ext = _normalise_bytes(raw)
     if data is None:
@@ -461,8 +544,24 @@ async def persist_external_image(url: str) -> Tuple[Optional[str], str]:
         return None, reason
 
     ref = f"{REF_PREFIX}{key}"
+    await image_library.register(key, data, ctype, original=raw, source_url=url, origin="url")
     await _record(url, ref, True, "", len(data))
     return ref, ""
+
+
+async def _reuse_same_content(raw: bytes) -> Tuple[Optional[str], str]:
+    """SHA-256 of the original bytes → an image we already hold (any URL,
+    any vendor). Returns (ref, "") to reuse, (None, reason) to refuse, or
+    (None, "") when the content is new."""
+    hit = await image_library.find_by_original(image_library.sha256(raw))
+    if not hit:
+        return None, ""
+    if hit.get("status") == "rejected":
+        return None, "this photo was rejected by an admin"
+    if await db[FILES].find_one({"_id": hit["key"]}, {"_id": 1}):
+        await image_library.bump("content_duplicates")
+        return hit["ref"], ""
+    return None, ""
 
 
 async def read_permanent_image(key: str) -> Tuple[bytes, str]:
@@ -473,8 +572,14 @@ async def read_permanent_image(key: str) -> Tuple[bytes, str]:
     return bytes(doc["data"]), doc.get("content_type") or "image/jpeg"
 
 
-async def store_bytes(data: bytes, content_type: str = "image/jpeg") -> str:
-    """Persist raw image bytes (already validated) and return its ref."""
+async def store_bytes(data: bytes, content_type: str = "image/jpeg", *,
+                      original: Optional[bytes] = None, vendor_id: Optional[str] = None) -> str:
+    """Persist raw image bytes (already validated) and return its ref.
+    Same content as an image we already hold → that image's ref."""
+    if original:
+        ref, _ = await _reuse_same_content(original)
+        if ref:
+            return ref
     digest = hashlib.sha1(data).hexdigest()
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
            "image/gif": "gif", "image/bmp": "bmp"}.get(content_type, "jpg")
@@ -485,6 +590,7 @@ async def store_bytes(data: bytes, content_type: str = "image/jpeg") -> str:
          "$setOnInsert": {"data": Binary(data), "created_at": time.time()}},
         upsert=True,
     )
+    await image_library.register(key, data, content_type, original=original, origin="upload", vendor_id=vendor_id)
     return f"{REF_PREFIX}{key}"
 
 

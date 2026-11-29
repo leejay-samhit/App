@@ -3723,6 +3723,7 @@ async def admin_wipe_all(
     keep_collections = {
         "settings", "branding",
         "db_snapshots", "db_snapshot_chunks",   # historical backups must survive a wipe
+        "reset_history",                        # who reset what, when (Nov 2026)
         *REFERENCE_COLLECTIONS,                 # pincode catalogue is reference data
     }
 
@@ -3772,6 +3773,11 @@ async def admin_wipe_all(
         pass
 
     # Audit last so this entry survives the wipe.
+    await db.reset_history.insert_one({
+        "id": str(uuid.uuid4()), "kind": "whole_app", "at": datetime.now().timestamp(), "by": admin["id"],
+        "by_email": admin.get("email"), "summary": summary,
+        "backup_skipped": bool(payload.backup_skipped and not payload.backup_downloaded),
+    })
     await _audit_log(
         admin, "system.wipe_all", "system", "all",
         {"collections_cleared": len(summary), "summary": summary,
@@ -8201,6 +8207,12 @@ async def on_startup():
         # DATABASE, so a replayed webhook / double tap cannot move money twice.
         await shop_money.ensure_indexes()
         await bank.ensure_indexes()
+        # Central image library + URL map / reference-count indexes (Nov 2026).
+        from core import image_library as _image_library
+        try:
+            await _image_library.ensure_indexes()
+        except Exception as _e:
+            logging.warning(f"image library indexes: {_e}")
         # Phase 2 — returns / inventory-restoration lookups + guards.
         from core import returns as _returns_core
         await _returns_core.ensure_indexes()
@@ -11728,6 +11740,12 @@ app.include_router(sms_gateway_router.router, prefix="/api")
 
 from routes import binding as binding_router  # noqa: E402
 app.include_router(binding_router.router, prefix="/api")
+
+from routes import image_library as image_library_router  # noqa: E402
+app.include_router(image_library_router.router, prefix="/api")
+
+from routes import data_safety as data_safety_router  # noqa: E402
+app.include_router(data_safety_router.router, prefix="/api")
 
 
 # ============================================================
