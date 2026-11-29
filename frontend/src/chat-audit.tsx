@@ -10,13 +10,22 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
-  ActivityIndicator, Modal, Image, Alert, RefreshControl,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  ActivityIndicator,
+  Modal,
+  Image,
+  RefreshControl,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { api, formatApiError } from "./api";
 import { downloadText } from "./download";
 import { colors, radii, spacing } from "./theme";
+import { notify } from "./notify";
 
 type Party = {
   id: string; name: string; email: string; phone: string;
@@ -102,7 +111,7 @@ export default function ChatRecords() {
       setRows(data?.threads || []);
       setTotal(data?.total || 0);
     } catch (e) {
-      Alert.alert("Couldn't load chat records", formatApiError(e));
+      notify("Couldn't load chat records", formatApiError(e));
     } finally { setLoading(false); setRefreshing(false); }
   }, []);
 
@@ -115,7 +124,7 @@ export default function ChatRecords() {
       setFlags(data?.flags || []);
       setOpenFlagCount(data?.open_count || 0);
     } catch (e) {
-      Alert.alert("Couldn't load flagged chats", formatApiError(e));
+      notify("Couldn't load flagged chats", formatApiError(e));
     } finally { setFlagsLoading(false); }
   }, []);
 
@@ -127,7 +136,7 @@ export default function ChatRecords() {
       setFlags((prev) => prev.filter((x) => x.id !== f.id));
       setOpenFlagCount((n) => Math.max(0, n - 1));
       load(query);
-    } catch (e) { Alert.alert("Couldn't update", formatApiError(e)); }
+    } catch (e) { notify("Couldn't update", formatApiError(e)); }
   };
 
   const openFlagThread = async (f: FlagRow) => {
@@ -149,7 +158,7 @@ export default function ChatRecords() {
       );
       setMessages(data?.messages || []);
     } catch (e) {
-      Alert.alert("Couldn't open conversation", formatApiError(e));
+      notify("Couldn't open conversation", formatApiError(e));
     } finally { setMsgLoading(false); }
   };
 
@@ -161,7 +170,7 @@ export default function ChatRecords() {
       );
       if (data?.data_url) setPhoto({ uri: data.data_url, deleted: m.deleted });
     } catch (e) {
-      Alert.alert("Couldn't load the photo", formatApiError(e));
+      notify("Couldn't load the photo", formatApiError(e));
     } finally { setPhotoBusy(false); }
   };
 
@@ -173,7 +182,7 @@ export default function ChatRecords() {
       );
       await downloadText({ filename: data.filename, content: data.content, mimeType: "text/plain" });
     } catch (e) {
-      Alert.alert("Export failed", formatApiError(e));
+      notify("Export failed", formatApiError(e));
     } finally { setExporting(false); }
   };
 
@@ -185,13 +194,13 @@ export default function ChatRecords() {
       );
       await downloadText({ filename: data.filename, content: data.content, mimeType: "text/plain" });
     } catch (e) {
-      Alert.alert("Export failed", formatApiError(e));
+      notify("Export failed", formatApiError(e));
     } finally { setExporting(false); }
   };
 
   const askExportUser = (t: ThreadRow) => {
     const [a, b] = t.participants;
-    Alert.alert(
+    notify(
       "Download every chat of…",
       "Pick whose full chat history you need.",
       [

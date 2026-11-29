@@ -12,8 +12,19 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Modal,
-  TextInput, ScrollView, Switch, Image, KeyboardAvoidingView, Platform, Linking,
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ActivityIndicator,
+  Modal,
+  TextInput,
+  ScrollView,
+  Switch,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Linking,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -28,6 +39,7 @@ import {
 import { useAuth } from "./auth";
 import { BarcodeScannerModal, type ScannerTarget } from "./barcode-scanner-modal";
 import type { DeviceUnit } from "./device-identity";
+import { notify } from "./notify";
 
 // ── Types ──
 export type StyledText = { text?: string; bold?: boolean; font_size?: number | null; align?: "left" | "center" | "right" };
@@ -804,13 +816,13 @@ export function RichProductEditor({
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
       if (!perm.canAskAgain) {
-        Alert.alert(
+        notify(
           "Camera blocked",
           "Allow camera access for Slangcart in Settings to photograph your products.",
           [{ text: "Cancel" }, { text: "Open Settings", onPress: () => Linking.openSettings() }],
         );
       } else {
-        Alert.alert("Camera needed", "Please allow camera access to take a photo.");
+        notify("Camera needed", "Please allow camera access to take a photo.");
       }
       return;
     }
@@ -837,12 +849,12 @@ export function RichProductEditor({
           return [...prev, fitted];
         });
         if (full) {
-          Alert.alert("Limit reached", "You can keep up to 10 gallery images.");
+          notify("Limit reached", "You can keep up to 10 gallery images.");
           return;
         }
       }
       const again = await new Promise<boolean>((resolve) => {
-        Alert.alert(
+        notify(
           "Photo added",
           "Take another photo of this product?",
           [
@@ -867,11 +879,11 @@ export function RichProductEditor({
       try {
         await pickCoverAndGallery();
       } catch (e) {
-        Alert.alert("Image pick failed", formatApiError(e));
+        notify("Image pick failed", formatApiError(e));
       } finally { setPicking(false); }
       return;
     }
-    Alert.alert(
+    notify(
       "Add cover image",
       "Take fresh photos or pick from your gallery.",
       [
@@ -882,7 +894,7 @@ export function RichProductEditor({
             try {
               await captureWithCamera(true);
             } catch (e) {
-              Alert.alert("Camera failed", formatApiError(e));
+              notify("Camera failed", formatApiError(e));
             } finally { setPicking(false); }
           },
         },
@@ -893,7 +905,7 @@ export function RichProductEditor({
             try {
               await pickCoverAndGallery();
             } catch (e) {
-              Alert.alert("Image pick failed", formatApiError(e));
+              notify("Image pick failed", formatApiError(e));
             } finally { setPicking(false); }
           },
         },
@@ -905,7 +917,7 @@ export function RichProductEditor({
   const onAddGalleryImage = async () => {
     const room = 10 - galleryImages.length;
     if (room <= 0) {
-      Alert.alert("Limit reached", "You can upload up to 10 gallery images.");
+      notify("Limit reached", "You can upload up to 10 gallery images.");
       return;
     }
     const fromLibrary = async () => {
@@ -915,7 +927,7 @@ export function RichProductEditor({
     };
     try {
       if (Platform.OS === "web") { await fromLibrary(); return; }
-      Alert.alert(
+      notify(
         "Add gallery images",
         "Take photos with the camera or pick from your gallery.",
         [
@@ -924,7 +936,7 @@ export function RichProductEditor({
             onPress: async () => {
               setPicking(true);
               try { await captureWithCamera(false); }
-              catch (e) { Alert.alert("Camera failed", formatApiError(e)); }
+              catch (e) { notify("Camera failed", formatApiError(e)); }
               finally { setPicking(false); }
             },
           },
@@ -933,7 +945,7 @@ export function RichProductEditor({
             onPress: async () => {
               setPicking(true);
               try { await fromLibrary(); }
-              catch (e) { Alert.alert("Image pick failed", formatApiError(e)); }
+              catch (e) { notify("Image pick failed", formatApiError(e)); }
               finally { setPicking(false); }
             },
           },
@@ -941,7 +953,7 @@ export function RichProductEditor({
         ],
       );
     } catch (e) {
-      Alert.alert("Image pick failed", formatApiError(e));
+      notify("Image pick failed", formatApiError(e));
     }
   };
 
@@ -1275,7 +1287,7 @@ export function RichProductEditor({
       const data = await pickAndCompressImage({ aspect: [1, 1], width: 400 });
       setWhatsInBox([...whatsInBox, { name: "", image_data_url: data || "" }]);
     } catch (e) {
-      Alert.alert("Image pick failed", formatApiError(e));
+      notify("Image pick failed", formatApiError(e));
     }
   };
 
@@ -1381,14 +1393,14 @@ export function RichProductEditor({
         setAiProgress({ done: i + 1, total: TARGET });
       }
       if (!collected.length) {
-        Alert.alert(
+        notify(
           "AI generation failed",
           "No images could be generated. Please try a clearer reference photo or check your network and try again.",
         );
         return;
       }
       setAiProduced(true);
-      Alert.alert(
+      notify(
         "Done",
         `Generated ${collected.length} of ${TARGET} AI image${collected.length === 1 ? "" : "s"}. Cover + gallery have been replaced.`,
       );
@@ -1401,11 +1413,11 @@ export function RichProductEditor({
   const onGenerateAI = async () => {
     if (!isClothes) return;
     if (!subCategory) {
-      Alert.alert("Pick a sub-category", "Please select Male, Female, Boys or Girls first.");
+      notify("Pick a sub-category", "Please select Male, Female, Boys or Girls first.");
       return;
     }
     if (!aiStyles.length) {
-      Alert.alert("Pick at least one style", "Tap one or more style chips (Plain, Outdoor, Activity, etc).");
+      notify("Pick at least one style", "Tap one or more style chips (Plain, Outdoor, Activity, etc).");
       return;
     }
     // Pick a reference photo if we don't have one yet — separate from cover.
@@ -1417,11 +1429,11 @@ export function RichProductEditor({
         ref = data;
         setAiReference(data);
       } catch (e) {
-        Alert.alert("Image pick failed", formatApiError(e));
+        notify("Image pick failed", formatApiError(e));
         return;
       }
     }
-    Alert.alert(
+    notify(
       "Generate AI catalog photos?",
       `This will REPLACE both cover and gallery images with 5 AI photos of an Indian model wearing the garment, distributed across the ${aiStyles.length} selected style${aiStyles.length === 1 ? "" : "s"}. Your uploaded reference photo is kept SEPARATELY (not shown in the product gallery).\n\nThis takes 1-2 minutes — please keep the screen open.`,
       [
@@ -1433,14 +1445,14 @@ export function RichProductEditor({
 
   const onRegenerateAI = async () => {
     if (!aiReference) {
-      Alert.alert("No reference image", "Please upload a reference photo first using the Generate button.");
+      notify("No reference image", "Please upload a reference photo first using the Generate button.");
       return;
     }
     if (!subCategory) {
-      Alert.alert("Pick a sub-category", "Please select Male, Female, Boys or Girls first.");
+      notify("Pick a sub-category", "Please select Male, Female, Boys or Girls first.");
       return;
     }
-    Alert.alert(
+    notify(
       "Regenerate AI photos?",
       `This will REPLACE the current cover + gallery with 5 fresh AI photos using the same reference image, distributed across the ${aiStyles.length} selected style${aiStyles.length === 1 ? "" : "s"}.`,
       [
@@ -1455,10 +1467,10 @@ export function RichProductEditor({
       const data = await pickAndCompressImage({ aspect: [3, 4], width: 900 });
       if (data) {
         setAiReference(data);
-        Alert.alert("Reference updated", "Tap Generate (or Regenerate) to create photos with this new reference.");
+        notify("Reference updated", "Tap Generate (or Regenerate) to create photos with this new reference.");
       }
     } catch (e) {
-      Alert.alert("Image pick failed", formatApiError(e));
+      notify("Image pick failed", formatApiError(e));
     }
   };
 
@@ -1466,24 +1478,24 @@ export function RichProductEditor({
     const priceN = Number(price);
     const stockN = Number(stock);
     if (!name.trim() || isNaN(priceN) || priceN < 0) {
-      Alert.alert("Missing fields", "Name and a valid price are required.");
+      notify("Missing fields", "Name and a valid price are required.");
       return;
     }
     if (!imageUrl) {
-      Alert.alert("Cover image required", "Please add a product cover image.");
+      notify("Cover image required", "Please add a product cover image.");
       return;
     }
     // Device identity validation (July 2026) — blocks save on invalid IMEIs.
     if (imei1 && !isValidImei(imei1)) {
-      Alert.alert("Invalid IMEI-1", "IMEI-1 must be 15 digits and pass the Luhn checksum. Dial *#06# on the device to see it exactly.");
+      notify("Invalid IMEI-1", "IMEI-1 must be 15 digits and pass the Luhn checksum. Dial *#06# on the device to see it exactly.");
       return;
     }
     if (imei2 && !isValidImei(imei2)) {
-      Alert.alert("Invalid IMEI-2", "IMEI-2 must be 15 digits and pass the Luhn checksum.");
+      notify("Invalid IMEI-2", "IMEI-2 must be 15 digits and pass the Luhn checksum.");
       return;
     }
     if (imei1 && imei2 && imei1 === imei2) {
-      Alert.alert("Duplicate IMEIs", "IMEI-1 and IMEI-2 cannot be identical.");
+      notify("Duplicate IMEIs", "IMEI-1 and IMEI-2 cannot be identical.");
       return;
     }
     // Per-unit identity (Oct 2026) — same IMEI rules, plus no duplicate code
@@ -1494,7 +1506,7 @@ export function RichProductEditor({
         const u = deviceUnits[i] || {};
         for (const [label, val] of [["IMEI-1", u.imei_1], ["IMEI-2", u.imei_2]] as const) {
           if (val && !isValidImei(val)) {
-            Alert.alert(
+            notify(
               `Unit ${i + 1}: invalid ${label}`,
               `${label} must be 15 digits and pass the Luhn checksum. Dial *#06# on the device to read it exactly.`,
             );
@@ -1502,7 +1514,7 @@ export function RichProductEditor({
           }
         }
         if (u.imei_1 && u.imei_2 && u.imei_1 === u.imei_2) {
-          Alert.alert(`Unit ${i + 1}: duplicate IMEIs`, "IMEI-1 and IMEI-2 cannot be identical.");
+          notify(`Unit ${i + 1}: duplicate IMEIs`, "IMEI-1 and IMEI-2 cannot be identical.");
           return;
         }
         for (const val of [u.serial_number, u.imei_1, u.imei_2]) {
@@ -1510,7 +1522,7 @@ export function RichProductEditor({
           if (!code) continue;
           const first = seen.get(code);
           if (first != null) {
-            Alert.alert(
+            notify(
               "Duplicate code",
               `"${(val || "").trim()}" is used by both unit ${first + 1} and unit ${i + 1}. Every unit needs its own serial / IMEI.`,
             );
@@ -1630,7 +1642,7 @@ export function RichProductEditor({
       const fails: any[] = saveResp?.data?.image_import_failures || [];
       if ((st === "partial" || st === "failed") && fails.length) {
         const reasons = Array.from(new Set(fails.map((f) => f?.reason).filter(Boolean))).slice(0, 2);
-        Alert.alert(
+        notify(
           st === "failed" ? "Photos couldn't be saved" : "Some photos couldn't be saved",
           `${fails.length} image${fails.length === 1 ? "" : "s"} could not be copied from the source website` +
           `${reasons.length ? ` (${reasons.join("; ")})` : ""}.\n\n` +
@@ -1639,7 +1651,7 @@ export function RichProductEditor({
       }
       onSaved();
     } catch (e) {
-      Alert.alert("Save failed", formatApiError(e));
+      notify("Save failed", formatApiError(e));
     } finally { setSaving(false); }
   };
 

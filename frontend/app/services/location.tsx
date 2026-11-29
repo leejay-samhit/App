@@ -18,7 +18,6 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
-  Alert,
   Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -27,6 +26,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { getCurrentCoords, formatActiveAgo, type Coords } from "../../src/location";
+import { notify } from "../../src/notify";
 
 export default function ProviderLocation() {
   const router = useRouter();
@@ -66,7 +66,7 @@ export default function ProviderLocation() {
           ? "Browser blocked location access. Allow it via the address-bar lock icon and try again."
           : "Permission denied or GPS off. Enable Location Services in your device settings and try again.";
         setLastError(msg);
-        Alert.alert("Location unavailable", msg);
+        notify("Location unavailable", msg);
         return false;
       }
       setCoords(c);
@@ -79,7 +79,7 @@ export default function ProviderLocation() {
     } catch (e) {
       const msg = formatApiError(e);
       setLastError(msg);
-      Alert.alert("Could not update location", msg);
+      notify("Could not update location", msg);
       return false;
     } finally { setBusy(false); }
   }, []);

@@ -18,6 +18,7 @@ import { useChatSocket } from "../../src/use-chat-socket";
 import { useChatSettings, wallpaperStyle } from "../../src/chat-settings";
 import { ChatLockGate } from "../../src/chat-lock-gate";
 import ZoomableImage from "../../src/zoomable-image";
+import { notify } from "../../src/notify";
 
 type Message = {
   id: string;
@@ -127,7 +128,7 @@ export default function ChatThreadScreen() {
       setClearConfirm(null);
       setHeaderMenuOpen(false);
     } catch (e) {
-      Alert.alert("Couldn't clear", formatApiError(e));
+      notify("Couldn't clear", formatApiError(e));
     }
   }, [threadId]);
 
@@ -269,7 +270,7 @@ export default function ChatThreadScreen() {
       setMessages((prev) => prev.map((m) => m.id === id ? { ...m, text, edited: true } : m));
       api.patch(`/chat/messages/${id}`, { text }).catch((e) => {
         {
-          Alert.alert("Edit failed", formatApiError(e));
+          notify("Edit failed", formatApiError(e));
         }
         load();
       });
@@ -323,7 +324,7 @@ export default function ChatThreadScreen() {
         setReplyTo(quoted);
         // Chat is gated on SIM verification — send them to the fix instead of
         // a dead end (and `notify` works on web, unlike Alert.alert).
-        Alert.alert("Send failed", formatApiError(e));
+        notify("Send failed", formatApiError(e));
       });
   };
 
@@ -331,7 +332,7 @@ export default function ChatThreadScreen() {
     setPicking(true);
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) { Alert.alert("Permission needed", "Please allow photo library access."); return; }
+      if (!perm.granted) { notify("Permission needed", "Please allow photo library access."); return; }
       const r = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         quality: 0.7, allowsEditing: false,
@@ -351,7 +352,7 @@ export default function ChatThreadScreen() {
       }
     } catch (e) {
       {
-        Alert.alert("Image send failed", formatApiError(e));
+        notify("Image send failed", formatApiError(e));
       }
     }
     finally { setPicking(false); }
@@ -361,7 +362,7 @@ export default function ChatThreadScreen() {
     setActionMessage(null);
     try {
       await api.delete(`/chat/messages/${m.id}`);
-    } catch (e) { Alert.alert("Delete failed", formatApiError(e)); }
+    } catch (e) { notify("Delete failed", formatApiError(e)); }
   };
 
   const onStartEdit = (m: Message) => {
@@ -797,7 +798,7 @@ export default function ChatThreadScreen() {
                   if (!actionMessage) return;
                   try {
                     await api.delete(`/chat/messages/${actionMessage.id}/for-everyone`);
-                  } catch (e) { Alert.alert("Couldn't delete", "The 1-hour window may have passed."); }
+                  } catch (e) { notify("Couldn't delete", "The 1-hour window may have passed."); }
                   setActionMessage(null);
                 }}
                 style={styles.sheetRow}
@@ -814,7 +815,7 @@ export default function ChatThreadScreen() {
                   if (!actionMessage || !thread?.other?.id) return;
                   try {
                     await api.post("/chat/report", { target_user_id: thread.other.id, message_id: actionMessage.id, reason: "Reported from chat thread" });
-                    Alert.alert("Reported", "Thanks — our team will review this conversation.");
+                    notify("Reported", "Thanks — our team will review this conversation.");
                   } catch {}
                   setActionMessage(null);
                 }}

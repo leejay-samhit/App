@@ -9,7 +9,8 @@
  * Falls back to a sensible alert when WhatsApp isn't installed.
  */
 
-import { Alert, Linking, Platform } from "react-native";
+import { Linking, Platform } from "react-native";
+import { notify } from "./notify";
 
 /**
  * Admin's support WhatsApp number (E.164 without "+" — wa.me expects this).
@@ -45,7 +46,7 @@ export async function openWhatsApp(message: string, phone?: string | null): Prom
     if (!supported && Platform.OS !== "web") {
       // Web canOpenURL is unreliable, but on native it accurately reflects
       // whether WhatsApp can handle the link.
-      Alert.alert(
+      notify(
         "WhatsApp not installed",
         "Please install WhatsApp from the Play Store / App Store and try again.",
       );
@@ -54,7 +55,7 @@ export async function openWhatsApp(message: string, phone?: string | null): Prom
     await Linking.openURL(url);
     return true;
   } catch (e) {
-    Alert.alert("Couldn't open WhatsApp", "Please try again, or message us directly at +91 9154735888.");
+    notify("Couldn't open WhatsApp", "Please try again, or message us directly at +91 9154735888.");
     return false;
   }
 }

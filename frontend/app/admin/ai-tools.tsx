@@ -5,8 +5,15 @@
 // the AI lift the user asked for.
 import { useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  TextInput, ActivityIndicator, Alert, Image, Platform,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  ActivityIndicator,
+  Image,
+  Platform,
   KeyboardAvoidingView,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -16,6 +23,7 @@ import { useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { useTabSwipe } from "../../src/use-swipe-pager";
+import { notify } from "../../src/notify";
 
 type Kind = "service_description" | "category_description" | "marketing" | "service_title" | "improve";
 const KINDS: { k: Kind; label: string; hint: string }[] = [
@@ -54,7 +62,7 @@ const swipe = useTabSwipe(["text", "image"] as const, tab, setTab);
   const [imgBusy, setImgBusy] = useState(false);
 
   const genText = async () => {
-    if (!prompt.trim()) return Alert.alert("Prompt required");
+    if (!prompt.trim()) return notify("Prompt required");
     setBusy(true); setOutput("");
     try {
       const { data } = await api.post<{ ok: boolean; text: string }>("/admin/ai/text", {
@@ -62,14 +70,14 @@ const swipe = useTabSwipe(["text", "image"] as const, tab, setTab);
       });
       setOutput(data.text || "");
     } catch (e) {
-      Alert.alert("AI error", formatApiError(e));
+      notify("AI error", formatApiError(e));
     } finally {
       setBusy(false);
     }
   };
 
   const genImage = async () => {
-    if (!imgPrompt.trim()) return Alert.alert("Prompt required");
+    if (!imgPrompt.trim()) return notify("Prompt required");
     setImgBusy(true); setImgB64(null);
     try {
       const { data } = await api.post<{ ok: boolean; image_b64: string; mime_type: string }>("/admin/ai/image", {
@@ -77,7 +85,7 @@ const swipe = useTabSwipe(["text", "image"] as const, tab, setTab);
       });
       if (data.image_b64) setImgB64(`data:${data.mime_type || "image/png"};base64,${data.image_b64}`);
     } catch (e) {
-      Alert.alert("AI error", formatApiError(e));
+      notify("AI error", formatApiError(e));
     } finally {
       setImgBusy(false);
     }
@@ -86,14 +94,14 @@ const swipe = useTabSwipe(["text", "image"] as const, tab, setTab);
   const copyOutput = async () => {
     if (!output) return;
     await Clipboard.setStringAsync(output);
-    Alert.alert("Copied", "Paste it into the category / service description field.");
+    notify("Copied", "Paste it into the category / service description field.");
   };
 
   const copyImageB64 = async () => {
     if (!imgB64) return;
     const raw = imgB64.replace(/^data:.*?;base64,/, "");
     await Clipboard.setStringAsync(raw);
-    Alert.alert("Copied", "Base64 image string copied. Paste into the image_b64 field of the category / subcategory.");
+    notify("Copied", "Base64 image string copied. Paste into the image_b64 field of the category / subcategory.");
   };
 
   return (

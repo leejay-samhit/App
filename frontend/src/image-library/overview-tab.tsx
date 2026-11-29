@@ -1,42 +1,32 @@
 /** Image library → Overview: summary cards + background jobs. */
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { api, formatApiError } from "../api";
 import { colors, spacing } from "../theme";
-import { notify } from "../notify";
 import { fmtBytes, num, ui } from "./ui";
+import { RegistrationPanel } from "./registration-panel";
 
 type Card = { k: string; label: string; value: string; hint: string; icon: any; tone?: string };
 
 export function OverviewTab({ onOpenReview }: { onOpenReview: () => void }) {
   const [d, setD] = useState<any>(null);
-  const [jobs, setJobs] = useState<any[]>([]);
   const [err, setErr] = useState("");
-  const timer = useRef<any>(null);
 
   const load = useCallback(async () => {
     try {
-      const [o, j] = await Promise.all([api.get("/admin/image-library/overview"), api.get("/admin/image-library/jobs")]);
-      setD(o.data); setJobs(j.data.jobs || []); setErr("");
-      return j.data.jobs || [];
-    } catch (e) { setErr(formatApiError(e)); return []; }
+      const o = await api.get("/admin/image-library/overview");
+      setD(o.data); setErr("");
+    } catch (e) { setErr(formatApiError(e)); }
   }, []);
-  useEffect(() => { load(); return () => clearInterval(timer.current); }, [load]);
+  useEffect(() => { load(); }, [load]);
 
-  const startBackfill = async () => {
-    try {
-      await api.post("/admin/image-library/jobs/backfill");
-      clearInterval(timer.current);
-      timer.current = setInterval(async () => {
-        const js = await load();
-        if (!js.some((x: any) => x.status === "running")) clearInterval(timer.current);
-      }, 2000);
-      load();
-    } catch (e) { notify("Couldn't start", formatApiError(e)); }
-  };
-
-  if (err) return <View style={ui.card}><Text style={ui.body}>{err}</Text></View>;
+  if (err) return (
+    <View style={ui.card}>
+      <Text style={[ui.body, { color: colors.error }]} testID="ov-error">Could not load the live figures — nothing below is shown as zero. {err}</Text>
+      <TouchableOpacity onPress={load} style={[ui.btnGhost, { marginTop: 10 }]} testID="ov-retry"><Text style={ui.btnGhostText}>Try again</Text></TouchableOpacity>
+    </View>
+  );
   if (!d) return <ActivityIndicator color={colors.primary} style={{ marginTop: 40 }} />;
   const pending = d.by_status?.pending_review || 0;
   const saved = d.compression_saved_bytes || 0;
@@ -54,8 +44,11 @@ export function OverviewTab({ onOpenReview }: { onOpenReview: () => void }) {
     { k: "new", label: "New photos", value: num(d.new_images_processed), hint: "Processed since the library started", icon: "upload" },
     { k: "saved", label: "Compression savings", value: fmtBytes(saved), hint: pct ? `${pct}% smaller than the originals` : "Originals are kept too", icon: "minimize-2" },
     { k: "failed", label: "Failed photo links", value: num(d.failed_urls), hint: "Could not be fetched or were invalid", icon: "alert-triangle", tone: d.failed_urls ? "#B3261E" : undefined },
+    { k: "unreg", label: "Unregistered photos", value: num(d.unregistered_files), hint: `${num(d.stored_files)} stored files in total`, icon: "help-circle", tone: d.unregistered_files ? "#B26A00" : undefined },
+    { k: "unused", label: "Not used by products", value: num(d.not_used_by_products), hint: "Registered photos no product shows", icon: "slash" },
   ];
-  const running = jobs.find((j) => j.status === "running");
+  const reg = d.registration;
+  const partial = d.unregistered_files > 0 && (!reg || reg.status !== "completed");
   return (
     <View>
       {pending ? (
@@ -65,6 +58,15 @@ export function OverviewTab({ onOpenReview }: { onOpenReview: () => void }) {
           <Feather name="chevron-right" size={18} color={colors.textMuted} />
         </TouchableOpacity>
       ) : null}
+      {partial ? (
+        <View style={[ui.card, st.banner]} testID="ov-partial-banner">
+          <Feather name="info" size={18} color="#B26A00" />
+          <Text style={[ui.body, { flex: 1 }]}>
+            Counts cover registered photos only — {num(d.unregistered_files)} stored photos are not registered yet, so the numbers above are incomplete.
+          </Text>
+        </View>
+      ) : null}
+      <Text style={[ui.body, { marginBottom: 8 }]} testID="ov-generated">Live figures · updated {new Date(d.generated_at * 1000).toLocaleTimeString()}</Text>
       <View style={st.grid}>
         {cards.map((c) => (
           <View key={c.k} style={st.stat} testID={`ov-${c.k}`}>
@@ -74,26 +76,7 @@ export function OverviewTab({ onOpenReview }: { onOpenReview: () => void }) {
           </View>
         ))}
       </View>
-      <View style={ui.card}>
-        <Text style={ui.h2}>Background jobs</Text>
-        <Text style={ui.body}>
-          {d.unregistered_files ? `${num(d.unregistered_files)} stored photos were saved before the library existed. Register them so they get fingerprints, sizes and usage counts (their links do not change).` : "Every stored photo is registered in the library."}
-        </Text>
-        {jobs.slice(0, 3).map((j) => {
-          const p = j.total ? Math.min(100, Math.round((j.processed / j.total) * 100)) : 0;
-          return (
-            <View key={j.id} style={{ marginTop: 10 }} testID={`job-${j.status}`}>
-              <Text style={ui.strong}>Register existing photos · {j.status === "running" ? `${p}%` : j.status}</Text>
-              <View style={st.bar}><View style={[st.barFill, { width: `${j.status === "completed" ? 100 : p}%` }]} /></View>
-              <Text style={ui.body}>{num(j.processed)} of {num(j.total)} checked · {num(j.new)} registered · {num(j.failed)} failed{j.error ? ` · ${j.error}` : ""}</Text>
-            </View>
-          );
-        })}
-        <TouchableOpacity disabled={!!running} onPress={startBackfill} style={[ui.btnGhost, { marginTop: 12 }, running && ui.dim]} testID="ov-backfill">
-          <Feather name={running ? "loader" : "refresh-cw"} size={14} color={colors.textMain} />
-          <Text style={ui.btnGhostText}>{running ? "Running…" : jobs.some((j) => j.status === "failed") ? "Retry registration" : "Register existing photos"}</Text>
-        </TouchableOpacity>
-      </View>
+      <RegistrationPanel onChanged={load} />
     </View>
   );
 }

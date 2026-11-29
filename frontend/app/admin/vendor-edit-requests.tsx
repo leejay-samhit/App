@@ -6,14 +6,25 @@
 // onto every product owned by that vendor.
 import { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator,
-  Alert, RefreshControl, Modal, TextInput, ScrollView, KeyboardAvoidingView, Platform,
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  TouchableOpacity,
+  ActivityIndicator,
+  RefreshControl,
+  Modal,
+  TextInput,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type EditRequest = {
   id: string;
@@ -43,7 +54,7 @@ export default function AdminVendorEditRequests() {
     try {
       const { data } = await api.get<{ items: EditRequest[] }>("/admin/vendor-edit-requests", { params: { status } });
       setItems(data.items || []);
-    } catch (e) { Alert.alert("Couldn't load", formatApiError(e)); }
+    } catch (e) { notify("Couldn't load", formatApiError(e)); }
     finally { setLoading(false); setRefreshing(false); }
   }, [status]);
 
@@ -54,7 +65,7 @@ export default function AdminVendorEditRequests() {
     try {
       await api.post(`/admin/vendor-edit-requests/${r.id}/approve`);
       setDetail(null); await load();
-    } catch (e) { Alert.alert("Couldn't approve", formatApiError(e)); }
+    } catch (e) { notify("Couldn't approve", formatApiError(e)); }
     finally { setBusy(null); }
   };
 
@@ -64,7 +75,7 @@ export default function AdminVendorEditRequests() {
     try {
       await api.post(`/admin/vendor-edit-requests/${rejectFor.id}/reject`, { reason: reason.trim() });
       setRejectFor(null); setDetail(null); setReason(""); await load();
-    } catch (e) { Alert.alert("Couldn't reject", formatApiError(e)); }
+    } catch (e) { notify("Couldn't reject", formatApiError(e)); }
     finally { setBusy(null); }
   };
 

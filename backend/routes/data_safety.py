@@ -208,9 +208,11 @@ async def catalogue_reset(payload: Dict[str, Any] = Body(...), admin: Dict[str, 
         if not await db.backup_file_jobs.find_one({"scope": "app", "status": "ready", "created_at": {"$gte": since}}, {"_id": 1}):
             raise HTTPException(400, "No complete backup from the last 24 hours was found. Download one first.")
     before = await _catalogue_preview()
+    from core.reset_engine import clear_collection
     summary: Dict[str, int] = {}
     for c in CATALOGUE_COLLECTIONS:
-        summary[c] = (await db[c].delete_many({})).deleted_count
+        summary[c] = await clear_collection(c)      # page by page — never one long delete
+    left = {c: n for c in CATALOGUE_COLLECTIONS if (n := await db[c].count_documents({}))}
     summary["layout_blocks_emptied"] = (await db.shop_layout_blocks.update_many(
         {"product_ids.0": {"$exists": True}}, {"$set": {"product_ids": []}})).modified_count
     after_images = {c: await db[c].count_documents({}) for c in IMAGE_COLLECTIONS}
@@ -222,9 +224,63 @@ async def catalogue_reset(payload: Dict[str, Any] = Body(...), admin: Dict[str, 
         pass
     entry = {"id": str(uuid.uuid4()), "kind": "shop_catalogue", "at": time.time(), "by": admin["id"],
              "by_email": admin.get("email"), "summary": summary, "images_kept": after_images,
-             "images_intact": images_intact, "backup_skipped": bool(payload.get("backup_skipped") and not payload.get("backup_downloaded"))}
+             "images_intact": images_intact, "backup_skipped": bool(payload.get("backup_skipped") and not payload.get("backup_downloaded")),
+             "verification": {"passed": not left and images_intact, "catalogue_left": left}}
     await db.reset_history.insert_one(dict(entry))
-    return {"ok": True, **entry}
+    return {"ok": not left and images_intact, "status": "completed" if not left and images_intact else "partially_completed", **entry}
+
+
+# ── Admin diagnostics: sanitised error log ──────────────────────────
+
+@router.get("/admin/diagnostics/errors")
+async def error_log(category: str | None = None, severity: str | None = None, status: int | None = None,
+                    limit: int = 100, _: Dict[str, Any] = Depends(SUPER)):
+    q: Dict[str, Any] = {}
+    if category:
+        q["category"] = category
+    if severity:
+        q["severity"] = severity
+    if status:
+        q["status"] = status
+    limit = max(1, min(limit, 200))
+    rows = await db.error_logs.find(q, {"_id": 0}).sort("at", -1).limit(limit).to_list(limit)
+    summary = {r["_id"]: r["n"] async for r in db.error_logs.aggregate([
+        {"$match": {"at": {"$gt": time.time() - 86400}}}, {"$group": {"_id": "$category", "n": {"$sum": 1}}}])}
+    return {"items": rows, "last_24h_by_category": summary}
+
+
+# ── Whole App Reset: progress / resume ──────────────────────────────
+
+@router.get("/admin/system/reset-jobs/latest")
+async def reset_job_latest(_: Dict[str, Any] = Depends(SUPER)):
+    from core import reset_engine
+    return {"job": await reset_engine.latest()}
+
+
+@router.get("/admin/system/reset-jobs/{job_id}")
+async def reset_job_get(job_id: str, _: Dict[str, Any] = Depends(SUPER)):
+    from core import reset_engine
+    j = await reset_engine.get(job_id)
+    if not j:
+        raise HTTPException(404, "Not found")
+    return {"job": j}
+
+
+@router.post("/admin/system/reset-jobs/{job_id}/resume")
+async def reset_job_resume(job_id: str, payload: Dict[str, Any] = Body(...), admin: Dict[str, Any] = Depends(SUPER)):
+    """Finish an interrupted / partially completed whole reset. It only ever
+    deletes what the original (PIN-confirmed) reset was going to delete."""
+    from core import reset_engine
+    from core.danger import verify_danger_pin
+    if not await verify_danger_pin(payload.get("danger_pin") or ""):
+        raise HTTPException(401, "Invalid Danger PIN")
+    try:
+        j = await reset_engine.resume(job_id, admin)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except (RuntimeError, ValueError) as e:
+        raise HTTPException(409, str(e))
+    return {"job": j}
 
 
 @router.get("/admin/system/reset-history")

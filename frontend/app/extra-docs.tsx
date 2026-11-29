@@ -1,7 +1,16 @@
 import { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
-  Image, Modal, Platform, Alert, ActionSheetIOS, KeyboardAvoidingView,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  Image,
+  Modal,
+  Platform,
+  ActionSheetIOS,
+  KeyboardAvoidingView,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -10,6 +19,7 @@ import { api, formatApiError } from "../src/api";
 import { colors, radii, spacing } from "../src/theme";
 import { pickFromLibrary, takePhoto } from "../src/imagePick";
 import { useSecureScreen } from "../src/use-secure-screen";
+import { notify } from "../src/notify";
 
 type Slot = {
   key: "cibil_report" | "bank_statement" | "income_proof" | "other";
@@ -69,7 +79,7 @@ export default function ExtraDocs() {
       const b64 = source === "camera" ? await takePhoto() : await pickFromLibrary();
       if (b64) setImages((p) => ({ ...p, [slot]: b64 }));
     } catch (e: any) {
-      Alert.alert("Error", e?.message || "Could not load image");
+      notify("Error", e?.message || "Could not load image");
     }
   };
 
@@ -96,16 +106,16 @@ export default function ExtraDocs() {
       other: isNew(images.other) ? images.other : undefined,
     };
     if (!newDocs.cibil_report && !newDocs.bank_statement && !newDocs.income_proof && !newDocs.other) {
-      Alert.alert("Add documents", "Please pick at least one document to submit.");
+      notify("Add documents", "Please pick at least one document to submit.");
       return;
     }
     setSubmitting(true);
     try {
       await api.post("/users/me/additional-docs", newDocs);
       await load();
-      Alert.alert("Submitted", "Your documents have been re-submitted for admin review.");
+      notify("Submitted", "Your documents have been re-submitted for admin review.");
     } catch (e) {
-      Alert.alert("Submit failed", formatApiError(e));
+      notify("Submit failed", formatApiError(e));
     } finally { setSubmitting(false); }
   };
 

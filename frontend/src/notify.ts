@@ -1,31 +1,15 @@
-// Cross-platform alert.
+// Cross-platform alert → the Slangcart popup engine (Nov 2026).
 //
-// `Alert.alert` is a NO-OP on react-native-web, which meant every success /
-// error message in the cart → checkout → orders flow was invisible in the
-// browser preview (and to automated tests).  This shim keeps the native
-// dialog on iOS/Android and falls back to window.alert / window.confirm on
-// web, preserving a single actionable button.
-import { Alert, Platform } from "react-native";
+// `notify(title, message, buttons)` keeps the old `Alert.alert` signature so
+// every existing call site works unchanged, but the message is now shown by
+// the branded <PopupHost> on Android, iOS and web alike (Alert.alert was a
+// no-op on web and a plain grey OS box on Android). The category (success /
+// error / warning / confirmation …) is inferred from the wording and buttons;
+// call `popup.*` from ./popup to choose it explicitly.
+import { PopupButton, showPopup } from "./popup";
 
-export type NotifyButton = {
-  text: string;
-  onPress?: () => void;
-  style?: "cancel" | "destructive" | "default";
-};
+export type NotifyButton = PopupButton;
 
-export function notify(title: string, message?: string, buttons?: NotifyButton[]) {
-  if (Platform.OS !== "web") {
-    Alert.alert(title, message, buttons as any);
-    return;
-  }
-  if (typeof window === "undefined") return;
-  const body = [title, message].filter(Boolean).join("\n\n");
-  const actionable = (buttons || []).filter((b) => b.style !== "cancel" && b.onPress);
-  if (actionable.length) {
-    const primary = actionable[actionable.length - 1];
-    if (window.confirm(`${body}\n\n[OK] ${primary.text}`)) primary.onPress?.();
-    else (buttons || []).find((b) => b.style === "cancel")?.onPress?.();
-    return;
-  }
-  window.alert(body);
+export function notify(title: string, message?: string, buttons?: NotifyButton[], options?: { cancelable?: boolean }) {
+  showPopup({ title, message, buttons, dismissable: options?.cancelable });
 }

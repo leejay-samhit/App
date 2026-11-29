@@ -7,8 +7,14 @@
 // list updates automatically because both views read the same orders.
 import React, { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator,
-  TouchableOpacity, Alert, Linking,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  RefreshControl,
+  ActivityIndicator,
+  TouchableOpacity,
+  Linking,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -17,6 +23,7 @@ import { api, formatApiError } from "../../src/api";
 import { colors, spacing, radii, formatINR } from "../../src/theme";
 import { DPHeader, DPTabBar, DPEmpty, useDPSwipe } from "../../src/delivery-ui";
 import { captureCurrentPlace } from "../../src/capture-location";
+import { notify } from "../../src/notify";
 
 const PILL: Record<string, string> = {
   placed: "#B45309", confirmed: "#1D4ED8", shipped: "#7C3AED",
@@ -90,7 +97,7 @@ export default function DeliveryCustomers() {
       );
       await load();
       const cash = Number(data.cash_collected || 0);
-      Alert.alert(
+      notify(
         `${data.updated} order${data.updated === 1 ? "" : "s"} updated`,
         [
           data.skipped?.length ? `${data.skipped.length} skipped (already done).` : "",
@@ -101,12 +108,12 @@ export default function DeliveryCustomers() {
         ].filter(Boolean).join("\n") || "All set.",
       );
     } catch (e) {
-      Alert.alert("Could not update", formatApiError(e));
+      notify("Could not update", formatApiError(e));
     } finally { setBusy(""); }
   };
 
   const confirmAllDelivered = (c: any) =>
-    Alert.alert(
+    notify(
       "Mark all delivered?",
       `${c.open_count} order${c.open_count === 1 ? "" : "s"} for ${c.name}` +
       (c.cash_to_collect > 0

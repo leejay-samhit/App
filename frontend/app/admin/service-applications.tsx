@@ -1,11 +1,12 @@
 import { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Alert, Modal, TextInput } from "react-native";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { useTabSwipe } from "../../src/use-swipe-pager";
+import { notify } from "../../src/notify";
 
 type App = { id: string; user_id: string; name?: string; email?: string; phone?: string; service_name: string; service_category: string; pincode: string; charge: number; description?: string; status: string; created_at: string; reject_reason?: string };
 
@@ -39,7 +40,7 @@ const swipe = useTabSwipe(["pending", "approved", "rejected"] as const, tab, set
   const approve = async (a: App) => {
     setBusyId(a.id);
     try { await api.post(`/admin/service-applications/${a.id}/approve`); await load(); }
-    catch (e) { Alert.alert("Failed", formatApiError(e)); }
+    catch (e) { notify("Failed", formatApiError(e)); }
     finally { setBusyId(null); }
   };
   const reject = async () => {
@@ -50,7 +51,7 @@ const swipe = useTabSwipe(["pending", "approved", "rejected"] as const, tab, set
       setRejectFor(null);
       setReason("");
       await load();
-    } catch (e) { Alert.alert("Failed", formatApiError(e)); }
+    } catch (e) { notify("Failed", formatApiError(e)); }
     finally { setBusyId(null); }
   };
 

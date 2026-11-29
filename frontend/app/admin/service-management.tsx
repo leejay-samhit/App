@@ -20,7 +20,6 @@ import {
   RefreshControl,
   TextInput,
   Modal,
-  Alert,
   Platform,
   KeyboardAvoidingView,
   Image,
@@ -31,6 +30,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { searchServiceIcons } from "../../src/service-icon-library";
+import { notify } from "../../src/notify";
 
 type Category = {
   id: string;
@@ -77,12 +77,12 @@ export default function AdminServiceApplicationManagement() {
       await api.patch(`/admin/service-categories/${cat.id}`, { active: !cat.active });
       await load();
     } catch (e) {
-      Alert.alert("Could not update", formatApiError(e));
+      notify("Could not update", formatApiError(e));
     }
   };
 
   const onDelete = (cat: Category) => {
-    Alert.alert(
+    notify(
       `Delete "${cat.name}"?`,
       cat.provider_count > 0
         ? `${cat.provider_count} provider${cat.provider_count === 1 ? "" : "s"} use this category. We'll deactivate it instead of deleting so existing providers stay linked.`
@@ -97,10 +97,10 @@ export default function AdminServiceApplicationManagement() {
               const r = await api.delete(`/admin/service-categories/${cat.id}`);
               await load();
               if (r.data?.deactivated) {
-                Alert.alert("Deactivated", `Category hidden from users but kept for ${r.data.providers_using} existing provider(s).`);
+                notify("Deactivated", `Category hidden from users but kept for ${r.data.providers_using} existing provider(s).`);
               }
             } catch (e) {
-              Alert.alert("Could not delete", formatApiError(e));
+              notify("Could not delete", formatApiError(e));
             }
           },
         },
@@ -255,7 +255,7 @@ function CategoryEditor({
 
   const aiGenText = async () => {
     const prompt = (aiPrompt || name).trim();
-    if (!prompt) return Alert.alert("Prompt or name required");
+    if (!prompt) return notify("Prompt or name required");
     setAiBusy(true); setAiOutput("");
     try {
       const { data } = await api.post<{ ok: boolean; text: string }>("/admin/ai/text", {
@@ -265,14 +265,14 @@ function CategoryEditor({
       });
       setAiOutput(data.text || "");
     } catch (e) {
-      Alert.alert("AI error", formatApiError(e));
+      notify("AI error", formatApiError(e));
     } finally {
       setAiBusy(false);
     }
   };
   const aiGenImage = async () => {
     const prompt = (aiPrompt || name).trim();
-    if (!prompt) return Alert.alert("Prompt or name required");
+    if (!prompt) return notify("Prompt or name required");
     setAiImgBusy(true); setAiImgB64(null);
     try {
       const { data } = await api.post<{ ok: boolean; image_b64: string; mime_type: string }>("/admin/ai/image", {
@@ -280,14 +280,14 @@ function CategoryEditor({
       });
       if (data.image_b64) setAiImgB64(`data:${data.mime_type || "image/png"};base64,${data.image_b64}`);
     } catch (e) {
-      Alert.alert("AI error", formatApiError(e));
+      notify("AI error", formatApiError(e));
     } finally {
       setAiImgBusy(false);
     }
   };
 
   const save = async () => {
-    if (!name.trim() || name.trim().length < 2) return Alert.alert("Name required", "At least 2 characters.");
+    if (!name.trim() || name.trim().length < 2) return notify("Name required", "At least 2 characters.");
     setSaving(true);
     try {
       const body: any = {
@@ -306,7 +306,7 @@ function CategoryEditor({
       }
       onSaved();
     } catch (e) {
-      Alert.alert("Could not save", formatApiError(e));
+      notify("Could not save", formatApiError(e));
     } finally {
       setSaving(false);
     }
@@ -538,7 +538,7 @@ function CategoryEditor({
                               onPress={() => {
                                 const raw = aiImgB64.includes(",") ? aiImgB64.split(",")[1] : aiImgB64;
                                 setImageB64(raw);
-                                Alert.alert("Applied", "Image set as the category icon. Tap 'Save' to persist.");
+                                notify("Applied", "Image set as the category icon. Tap 'Save' to persist.");
                               }}
                               style={{ flex: 1, paddingVertical: 10, borderRadius: 10, backgroundColor: "#10B981", flexDirection: "row", alignItems: "center", justifyContent: "center" }}
                               testID="cat-ai-apply-icon"
@@ -550,7 +550,7 @@ function CategoryEditor({
                               onPress={() => {
                                 const raw = aiImgB64.includes(",") ? aiImgB64.split(",")[1] : aiImgB64;
                                 setBannerB64(raw);
-                                Alert.alert("Applied", "Image set as the category banner. Tap 'Save' to persist.");
+                                notify("Applied", "Image set as the category banner. Tap 'Save' to persist.");
                               }}
                               style={{ flex: 1, paddingVertical: 10, borderRadius: 10, backgroundColor: "#8B5CF6", flexDirection: "row", alignItems: "center", justifyContent: "center" }}
                               testID="cat-ai-apply-banner"

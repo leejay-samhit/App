@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { View, Text, StyleSheet, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, ScrollView, Alert, ActivityIndicator, Image } from "react-native";
+import { View, Text, StyleSheet, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Image } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { api, formatApiError } from "../src/api";
 import { colors, radii, spacing } from "../src/theme";
+import { notify } from "../src/notify";
 
 const CATEGORIES: { key: string; label: string; icon: any }[] = [
   { key: "payment", label: "Payment", icon: "credit-card" },
@@ -28,7 +29,7 @@ export default function TicketNewScreen() {
   const pickImage = async () => {
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (status !== "granted") { Alert.alert("Permission denied", "Allow photo access to attach an image."); return; }
+      if (status !== "granted") { notify("Permission denied", "Allow photo access to attach an image."); return; }
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         quality: 0.6, base64: true, allowsEditing: false,
@@ -36,21 +37,21 @@ export default function TicketNewScreen() {
       if (res.canceled || !res.assets?.length) return;
       const a = res.assets[0];
       if (a.base64) setAttachment(`data:image/jpeg;base64,${a.base64}`);
-    } catch (e) { Alert.alert("Attach failed", formatApiError(e)); }
+    } catch (e) { notify("Attach failed", formatApiError(e)); }
   };
 
   const onSubmit = async () => {
     const s = subject.trim();
     const m = message.trim();
-    if (s.length < 3) { Alert.alert("Subject is too short"); return; }
-    if (m.length < 3) { Alert.alert("Message is too short"); return; }
+    if (s.length < 3) { notify("Subject is too short"); return; }
+    if (m.length < 3) { notify("Message is too short"); return; }
     setSubmitting(true);
     try {
       const { data } = await api.post<{ ok: boolean; ticket: { id: string } }>("/tickets", {
         subject: s, category, message: m, attachment_b64: attachment,
       });
       router.replace({ pathname: "/ticket" as any, params: { id: data.ticket.id } });
-    } catch (e) { Alert.alert("Couldn't create ticket", formatApiError(e)); }
+    } catch (e) { notify("Couldn't create ticket", formatApiError(e)); }
     finally { setSubmitting(false); }
   };
 

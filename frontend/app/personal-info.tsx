@@ -13,8 +13,15 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -23,6 +30,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../src/api";
 import { useAuth } from "../src/auth";
 import { colors, radii, spacing } from "../src/theme";
+import { notify } from "../src/notify";
 
 type KycStatus = "none" | "pending" | "approved" | "rejected";
 type Kyc = {
@@ -131,7 +139,7 @@ export default function PersonalInfoScreen() {
 
   const saveAddress = async () => {
     if (pincode && !/^\d{4,10}$/.test(pincode.trim())) {
-      return Alert.alert("Check the pincode", "A pincode is 4–10 digits.");
+      return notify("Check the pincode", "A pincode is 4–10 digits.");
     }
     setSaving(true);
     try {
@@ -144,7 +152,7 @@ export default function PersonalInfoScreen() {
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
     } catch (e) {
-      Alert.alert("Could not save", formatApiError(e));
+      notify("Could not save", formatApiError(e));
     } finally {
       setSaving(false);
     }

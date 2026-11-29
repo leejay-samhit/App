@@ -113,6 +113,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/images/notification-icon.png",
           "color": "#143D2E",
           "defaultChannel": "orders_v3",
           "sounds": [

@@ -14,9 +14,10 @@
  * rejects qty <= 0; the server deletes the row when qty reaches 0.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Alert } from "react-native";
+import {  } from "react-native";
 
 import { api, formatApiError } from "./api";
+import { notify } from "./notify";
 
 type MinimalProduct = { id: string; name: string };
 
@@ -53,7 +54,7 @@ export function useShopCart() {
     } catch (e) {
       setCartQty((m) => ({ ...m, [p.id]: prev }));
       setCartCount((c) => Math.max(0, c - 1));
-      Alert.alert("Couldn't add", formatApiError(e));
+      notify("Couldn't add", formatApiError(e));
     }
   }, [cartQty, refresh]);
 
@@ -68,7 +69,7 @@ export function useShopCart() {
     } catch (e) {
       setCartQty((m) => ({ ...m, [p.id]: prev }));
       setCartCount((c) => c + 1);
-      Alert.alert("Couldn't update", formatApiError(e));
+      notify("Couldn't update", formatApiError(e));
     }
   }, [cartQty, refresh]);
 

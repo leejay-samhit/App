@@ -5,14 +5,22 @@
 // without requiring sign-up.
 import { useMemo, useState } from "react";
 import {
-  View, Text, ScrollView, StyleSheet, TextInput, TouchableOpacity,
-  KeyboardAvoidingView, Platform, ActivityIndicator, Alert,
+  View,
+  Text,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -67,7 +75,7 @@ export default function TrackTicket() {
       const { data } = await api.post<{ items: Item[] }>("/tickets/public/lookup", { email: email.trim() });
       setItems(data.items || []);
     } catch (e) {
-      Alert.alert("Couldn't search", formatApiError(e));
+      notify("Couldn't search", formatApiError(e));
     } finally {
       setLoading(false);
     }
@@ -84,7 +92,7 @@ export default function TrackTicket() {
       );
       setThread({ messages: data.messages, status: data.ticket.status });
     } catch (e) {
-      Alert.alert("Couldn't load thread", formatApiError(e));
+      notify("Couldn't load thread", formatApiError(e));
       setOpenTid(null);
     } finally {
       setThreadLoading(false);
@@ -102,7 +110,7 @@ export default function TrackTicket() {
       setReply("");
       await openThread(openTid);
     } catch (e) {
-      Alert.alert("Couldn't post reply", formatApiError(e));
+      notify("Couldn't post reply", formatApiError(e));
     } finally {
       setReplying(false);
     }

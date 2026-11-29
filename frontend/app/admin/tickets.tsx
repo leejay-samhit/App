@@ -1,11 +1,12 @@
 import { useCallback, useState } from "react";
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, TextInput, ScrollView, Alert } from "react-native";
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, TextInput, ScrollView } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { downloadText } from "../../src/download";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type Ticket = {
   id: string; subject: string; category: string; priority: string; status: string;
@@ -53,7 +54,7 @@ export default function AdminTickets() {
       const { data } = await api.get<{ items: Ticket[]; counts: any }>("/admin/tickets", { params });
       setItems(data.items || []);
       setCounts(data.counts || { open: 0, in_progress: 0, unread_admin: 0 });
-    } catch (e) { Alert.alert("Couldn't load tickets", formatApiError(e)); }
+    } catch (e) { notify("Couldn't load tickets", formatApiError(e)); }
     finally { setLoading(false); setRefreshing(false); }
   }, [status, q]);
 
@@ -65,7 +66,7 @@ export default function AdminTickets() {
       const { data } = await api.get<string>("/admin/tickets/export", { responseType: "text" as any });
       const ts = new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14);
       await downloadText(`tickets_${ts}.csv`, data, "text/csv");
-    } catch (e) { Alert.alert("Export failed", formatApiError(e)); }
+    } catch (e) { notify("Export failed", formatApiError(e)); }
     finally { setExportBusy(false); }
   };
 

@@ -1,40 +1,40 @@
 {
   "app_name": "Slangcart",
   "personality": "1 iOS-Native Clean",
-  "personality_one_liner": "A premium, clean, and trustworthy e-commerce experience that puts the product at the absolute center.",
+  "personality_one_liner": "A professional, crisp, and trustworthy e-commerce system that puts clear actions and legible content front and center.",
   "color": {
-    "surfaceSecondary": "#FAF9F6",
-    "onSurfaceSecondary": "#1A1A1A",
     "surface": "#FFFFFF",
-    "onSurface": "#1A1A1A",
-    "surfaceTertiary": "#F2F2F2",
-    "onSurfaceTertiary": "#1A1A1A",
-    "surfaceInverse": "#1A1A1A",
-    "onSurfaceInverse": "#FFFFFF",
+    "onSurface": "#111827",
+    "surfaceSecondary": "#F9FAFB",
+    "onSurfaceSecondary": "#374151",
+    "surfaceTertiary": "#F3F4F6",
+    "onSurfaceTertiary": "#4B5563",
+    "surfaceInverse": "#111827",
+    "onSurfaceInverse": "#F9FAFB",
     "brand": "#143D2E",
     "brandPrimary": "#143D2E",
     "onBrandPrimary": "#FFFFFF",
-    "brandSecondary": "#E8F0EC",
-    "onBrandSecondary": "#143D2E",
-    "brandTertiary": "#F2F5F4",
+    "brandSecondary": "#206048",
+    "onBrandSecondary": "#FFFFFF",
+    "brandTertiary": "#E7F0EC",
     "onBrandTertiary": "#143D2E",
-    "success": "#2E6B4F",
+    "success": "#16A34A",
     "onSuccess": "#FFFFFF",
-    "warning": "#B38600",
+    "warning": "#D97706",
     "onWarning": "#FFFFFF",
-    "error": "#B02C2C",
+    "error": "#DC2626",
     "onError": "#FFFFFF",
-    "info": "#404040",
+    "info": "#6B7280",
     "onInfo": "#FFFFFF",
-    "border": "#E5E5E5",
-    "borderStrong": "#143D2E",
-    "divider": "#E5E5E5",
-    "muted": "#737373",
+    "border": "#E5E7EB",
+    "borderStrong": "#D1D5DB",
+    "divider": "#F3F4F6",
+    "muted": "#6B7280",
     "onBrand": "#FFFFFF"
   },
   "typography": {
-    "displayFontFamily": "Plus Jakarta Sans",
-    "textFontFamily": "Plus Jakarta Sans",
+    "displayFontFamily": "System",
+    "textFontFamily": "System",
     "scale": {
       "sm": 12,
       "base": 14,
@@ -44,7 +44,7 @@
     }
   },
   "spacing": {
-    "rule": "Use 8pt grid system. Maintain generous spacing between distinct functional blocks. Ensure touch targets are at least 44x44pt.",
+    "rule": "Generous touch targets (44px min).",
     "xs": 4,
     "sm": 8,
     "md": 12,
@@ -61,17 +61,16 @@
   },
   "shadow_tier": "1",
   "navigation": "stack_only",
-  "icon_set": "Phosphor",
+  "icon_set": "Feather",
   "glassmorphism": {
     "enabled": "true",
     "do's": [
-      "Use on the pager indicator pill over the hero image",
-      "Use on the Wishlist FAB inside the hero card",
-      "Use on the sticky bottom action bar (Add to Cart / Buy Now) to allow content to slide underneath"
+      "Dark scrim backdrop for all global popups",
+      "Sticky header over notification list"
     ],
     "dont's": [
-      "Do not use on standard list items or cards",
-      "Do not use on variant chips"
+      "Inside list items",
+      "Standard buttons"
     ]
   },
   "platform_libraries": {
@@ -88,46 +87,40 @@
   },
   "screens": [
     {
-      "name": "Product Detail Page",
-      "purpose": "A high-conversion product display screen that showcases images flawlessly, handles variant selection elegantly, and presents dense specs cleanly.",
+      "name": "Global Popups",
+      "purpose": "Standardize all application-level modal dialogs (SUCCESS, ERROR, WARNING, INFORMATION, CONFIRMATION, NETWORK, AUTHENTICATION, PAYMENT, SECURITY).",
       "states": {
-        "loading": "Skeleton UI for the hero card and specification rows, retaining the layout footprint.",
-        "empty": "Illustration of an empty box with 'Product not found', and a 'Back to Shop' CTA.",
-        "error": "Readable error message stating 'Unable to load product details' with a prominent 'Retry' button."
+        "loading": "-",
+        "empty": "-",
+        "error": "-"
       },
-      "layout": "1. SCREEN ROOT: Use a ScrollView with a sticky bottom container outside of it for actions. Set ScrollView background to surfaceSecondary (#FAF9F6). Apply safe area to top and bottom.\n2. BREADCRUMBS: Subtle row at the top (under header), textMuted, sm size.\n3. HERO CARD: Inset card with margin lg (16px) left/right. Background surface. Radius md (12px), subtle shadow (tier 1). Image height ~340px, aspect ratio 4:5 or 1:1. Use resizeMode: 'contain' with padding inside the Image container so phone edges are NEVER cut off. \n4. HERO OVERLAYS: Wishlist FAB top-right (glass or solid white). Pager indicator bottom-right (glass pill, e.g., '1/5'). \n5. THUMBNAILS: Below hero card, a horizontally scrolling list of 48x48 rounded squares (radius sm). Active state has a 2px borderStrong outline.\n6. TITLE & PRICE: Housed in a surface card. Price uses xl or 2xl typography with a smaller 'from' prefix aligned to baseline or stacked directly above in textMuted.\n7. BOX SYSTEM: All subsequent sections (RAM/Storage, Quantity, Details, Specs, Reviews) use identical cards: outer margin lg, inner padding lg, radius md, background surface, 1px border. Vertical gap between cards is md (12px). Section headers are 12px uppercase, textMuted, letter spacing 0.5px.\n8. VARIANT CHIPS: Flex-wrap grid with gap sm (8px). Selected: brandPrimary 1.5px border, brandSecondary (light green) background. Unselected: 1px border outline, transparent bg. Out-of-stock: dashed border, opacity 0.5. Include sub-text in chips for price hints.\n9. TEXT ALIGNMENT: Key-value rows (Specs/Details): left align label, right align value. IF value exceeds 20 characters (like long network bands), stack them vertically (label top, value bottom left-aligned) to prevent ragged text wrapping. Empty values show '—' in textMuted.\n10. BOTTOM BAR: Sticky bottom container. Glassmorphism enabled. Two equal width buttons (flex 1) separated by md gap. Left button: Outlined 'Add to Cart' (brandPrimary border & text). Right button: Filled 'Buy Now' (brandPrimary bg, white text). Button heights must be minimum 48pt."
+      "layout": "Centered modal. Backdrop: glass/blur (dark scrim). Surface: White (surface), rounded corners (lg: 20px). Top section: Centered circular badge (48x48) with soft background tint (e.g., success gets 10% opacity success bg) and matching Feather icon. Content: Centered title (xl, bold/500), body text (base, muted, multiline). Standard Titles: Success = 'Successful', Error = 'Something went wrong', Warning = 'Please check', Confirm = 'Are you sure?', Fingerprint = 'Fingerprint Login Enabled'. Button Layouts: 1 button = full width (brandPrimary). 2 buttons = Side-by-side flex-row (Cancel/Outline on left, Confirm/Solid on right). Destructive actions use 'error' color for the solid button. Padding: xl padding uniformly inside the modal."
+    },
+    {
+      "name": "Notifications Centre",
+      "purpose": "A filterable list of real-time alerts with distinct read/unread states and category filtering.",
+      "states": {
+        "loading": "Skeleton cards mimicking the notification list layout",
+        "empty": "Illustration + 'You're all caught up!' / 'Your latest updates will appear here.'",
+        "error": "Friendly error text + Retry button",
+        "offline": "Offline notice bar (warning or brandTertiary) at the top, keeping cached items visible below."
+      },
+      "layout": "Header: 'Notifications' (2xl) with unread count pill + 'Mark all as read' text button. Filter Row: Sticky top horizontally scrollable pill chips (All, Unread, Orders, Payments, Chat, Updates); active is brandPrimary, inactive is surfaceTertiary. List Items: Row layout. Left: Circular category icon with surfaceTertiary background. Middle: Title (base, 500), short description (sm, muted), time (xs, muted). Right: Green dot (brandPrimary, pill radius) for unread. Read State: Items drop opacity on text, and the unread dot is hidden. Separator: Hairline divider (border)."
     }
   ],
   "images": {
-    "hero_image_1": {
-      "url": "https://images.unsplash.com/photo-1598327105666-5b89351aff97?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxOTB8MHwxfHNlYXJjaHwxfHxYaWFvbWklMjBSZWRtaSUyMHNtYXJ0cGhvbmUlMjBoaWdoJTIwcXVhbGl0eXxlbnwwfHx8fDE3ODkwNDUzOTF8MA&ixlib=rb-4.1.0&q=85",
-      "alt": "Xiaomi Redmi Smartphone Front"
-    },
-    "hero_image_2": {
-      "url": "https://images.unsplash.com/photo-1608547492989-e91bab9ce286?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2OTV8MHwxfHNlYXJjaHwyfHxtb2Rlcm4lMjBzbWFydHBob25lJTIwYmFjayUyMGNhbWVyYSUyMGRlc2lnbnxlbnwwfHx8fDE3ODkwNDUzOTZ8MA&ixlib=rb-4.1.0&q=85",
-      "alt": "Xiaomi Redmi Smartphone Camera Detail"
-    },
-    "brand_logo": {
-      "url": "https://images.unsplash.com/photo-1662948100180-7bc43f6fcab3?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxOTB8MHwxfHNlYXJjaHwyfHxYaWFvbWklMjBSZWRtaSUyMHNtYXJ0cGhvbmUlMjBoaWdoJTIwcXVhbGl0eXxlbnwwfHx8fDE3ODkwNDUzOTF8MA&ixlib=rb-4.1.0&q=85",
-      "alt": "Xiaomi Logo"
-    }
-  },
-  "haptics": {
-    "events": {
-      "wishlist_toggle": "impactLight",
-      "variant_select": "selection",
-      "quantity_change": "selection",
-      "add_to_cart": "impactMedium",
-      "buy_now": "impactHeavy",
-      "carousel_swipe": "selection"
+    "notification_empty_state": {
+      "url": "https://images.unsplash.com/photo-1654027533986-9252ac069794?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2ODl8MHwxfHNlYXJjaHwxfHxjYWxtJTIwbWluaW1hbCUyMGdlb21ldHJpYyUyMGJhY2tncm91bmR8ZW58MHx8fGdyZWVufDE3OTU5NDczNzZ8MA&ixlib=rb-4.1.0&q=85",
+      "alt": "Calm minimal geometric background representing a clean inbox"
     }
   },
   "instructions_to_main_agent": [
-    "Fix Image Cropping: The current hero carousel cuts off edges. Use resizeMode: 'contain' inside a square container with padding (e.g., p-4 or p-6) so the entire device is always visible. The container should be an inset card, not full-bleed.",
-    "Implement Box System: All sections (Variants, Quantity, Specs, Reviews) must share the exact same container style: surface background, lg margin horizontal, lg padding internal, md radius, and a 1px border (#E5E5E5). Do not mix flat rows with bordered cards.",
-    "Text Wrapping Rules: Do not allow long spec values to right-align and wrap awkwardly. Check length, and if it wraps, change flex direction to column with left-alignment. Display empty specs as '—'.",
-    "Variant Chip States: Selected state gets brandPrimary border and brandSecondary background. Ensure price delta is visible in 10px text underneath the size.",
-    "Sticky Bottom Bar: Use a fixed container at the bottom (outside the ScrollView) that incorporates safe area insets. Make sure the ScrollView has adequate bottom padding so content doesn't hide behind the sticky bar.",
-    "Use Phosphor icons consistently, outlined for regular items, filled for active/selected states."
+    "Use existing theme keys from `/app/frontend/src/theme.ts` wherever possible, specifically `colors.primary` (#143D2E), `colors.success`, `colors.warning`, `colors.error`, and `textMuted`.",
+    "For Global Popups: Create a single reusable `<PopupModal>` component driven by a `type` prop (success, error, warning, info, confirm, etc.) that automatically handles the icon choice, icon background tint, title, and button rendering.",
+    "Ensure 'info' type uses a neutral color (#6B7280) per user constraints, rather than blue.",
+    "Popup Button Layouts: If 1 button, full-width primary. If 2 buttons, horizontal row with gap `md` (Outline on left, Solid on right). For destructive confirmation, the right button must use `error` color.",
+    "Notification Filter Row: Implement a horizontally scrollable `<ScrollView>` for the filter chips below the header. Active filter chip uses `brandPrimary` background, inactive uses `surfaceTertiary`.",
+    "Read/Unread State: Unread cards have a small dot (`radius_tokens.pill`, `brandPrimary`) at the top right of the row. Read cards must use `muted` text colors instead of `onSurface` for titles.",
+    "Animations: Popups should animate in with a spring scale + fade using `react-native-reanimated`."
   ]
 }

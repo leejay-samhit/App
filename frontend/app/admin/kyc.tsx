@@ -1,7 +1,18 @@
 import { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl, TouchableOpacity,
-  Modal, TextInput, Alert, KeyboardAvoidingView, Platform, Image, ScrollView,
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  ActivityIndicator,
+  RefreshControl,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  Image,
+  ScrollView,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -10,6 +21,7 @@ import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { useTabSwipe } from "../../src/use-swipe-pager";
 import { useSecureScreen } from "../../src/use-secure-screen";
+import { notify } from "../../src/notify";
 
 type KYCUser = {
   id: string;
@@ -66,7 +78,7 @@ const swipe = useTabSwipe(["pending", "approved", "rejected"] as const, tab, set
       const { data } = await api.get<KYCDetail>(`/admin/kyc/${u.id}`);
       setDetailFor(data);
     } catch (e) {
-      Alert.alert("Error", formatApiError(e));
+      notify("Error", formatApiError(e));
       setDetailFor(null);
     } finally { setDetailLoading(false); }
   };
@@ -78,7 +90,7 @@ const swipe = useTabSwipe(["pending", "approved", "rejected"] as const, tab, set
       setDetailFor(null);
       await load();
     } catch (e) {
-      Alert.alert("Error", formatApiError(e));
+      notify("Error", formatApiError(e));
     } finally { setBusy(null); }
   };
 
@@ -92,7 +104,7 @@ const swipe = useTabSwipe(["pending", "approved", "rejected"] as const, tab, set
       setDetailFor(null);
       await load();
     } catch (e) {
-      Alert.alert("Error", formatApiError(e));
+      notify("Error", formatApiError(e));
     } finally { setBusy(null); }
   };
 

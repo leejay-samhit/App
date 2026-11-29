@@ -19,6 +19,7 @@
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import { Alert, Platform } from "react-native";
+import { notify } from "./notify";
 
 // ── Target catalogue ──────────────────────────────────────────────────
 // width/height = the FINAL pixel resolution we save at. The aspect ratio
@@ -78,7 +79,7 @@ export async function pickAndFitImage(
   try {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert("Permission needed", "Please allow photo library access to upload an image.");
+      notify("Permission needed", "Please allow photo library access to upload an image.");
       return null;
     }
 
@@ -94,7 +95,7 @@ export async function pickAndFitImage(
     const asset = r.assets[0];
     return await fitToTarget(asset.uri, target, asset.width, asset.height, fitMode);
   } catch (e: any) {
-    Alert.alert("Couldn't load image", e?.message || "Try a different file.");
+    notify("Couldn't load image", e?.message || "Try a different file.");
     return null;
   }
 }
@@ -117,7 +118,7 @@ export async function pickAndFitImages(
   try {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert("Permission needed", "Please allow photo library access to upload images.");
+      notify("Permission needed", "Please allow photo library access to upload images.");
       return [];
     }
     const r = await ImagePicker.launchImageLibraryAsync({
@@ -137,11 +138,11 @@ export async function pickAndFitImages(
       } catch { /* skip the one bad file, keep the rest */ }
     }
     if (out.length === 0) {
-      Alert.alert("Couldn't load images", "Try picking different photos.");
+      notify("Couldn't load images", "Try picking different photos.");
     }
     return out;
   } catch (e: any) {
-    Alert.alert("Couldn't load images", e?.message || "Try a different file.");
+    notify("Couldn't load images", e?.message || "Try a different file.");
     return [];
   }
 }

@@ -4,14 +4,21 @@
 // service application funnel.
 import { useCallback, useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, TextInput, Alert,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  RefreshControl,
+  TextInput,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type Analytics = {
   availability: { available: number; busy: number; offline: number; unset: number };
@@ -48,21 +55,21 @@ export default function ServiceAnalytics() {
   const saveFee = useCallback(async () => {
     const value = Number(feeDraft);
     if (!Number.isFinite(value) || value < 0 || value > 100) {
-      Alert.alert("Enter 0 to 100", "The unlock fee must be between ₹0 and ₹100.");
+      notify("Enter 0 to 100", "The unlock fee must be between ₹0 and ₹100.");
       return;
     }
     setSavingFee(true);
     try {
       await api.put("/admin/settings", { phone_reveal_fee: value });
       await loadFee();
-      Alert.alert(
+      notify(
         "Saved",
         value === 0
           ? "Phone numbers and provider chat are now free for customers."
           : `Customers will pay ₹${value} + GST to unlock a provider's number and chat.`,
       );
     } catch (e) {
-      Alert.alert("Couldn't save", formatApiError(e));
+      notify("Couldn't save", formatApiError(e));
     } finally {
       setSavingFee(false);
     }

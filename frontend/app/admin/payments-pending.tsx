@@ -8,7 +8,6 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
-  Alert,
   RefreshControl,
   TextInput,
   Modal,
@@ -20,6 +19,7 @@ import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type Payment = {
   id: string;
@@ -57,13 +57,13 @@ export default function AdminPendingPayments() {
     try {
       const { data } = await api.get<{ items: Payment[] }>(`/admin/payments/pending?status=${status}`);
       setItems(data.items || []);
-    } catch (e) { Alert.alert("Failed", formatApiError(e)); }
+    } catch (e) { notify("Failed", formatApiError(e)); }
     finally { setLoading(false); setRefreshing(false); }
   }, [status]);
   useEffect(() => { load(); }, [load]);
 
   const approve = (p: Payment) => {
-    Alert.alert(
+    notify(
       "Approve payment?",
       `Activating ${p.user_name} (${p.user_email}) for ${formatINR(p.amount)}.\nUTR · ${p.utr}\n\nThis will fire the L1–L10 commission cascade and cannot be undone.`,
       [
@@ -75,9 +75,9 @@ export default function AdminPendingPayments() {
             setBusyId(p.id);
             try {
               await api.post(`/admin/payments/${p.id}/approve`, { note: "" });
-              Alert.alert("Approved", `${p.user_name} is now active.`);
+              notify("Approved", `${p.user_name} is now active.`);
               await load();
-            } catch (e) { Alert.alert("Failed", formatApiError(e)); }
+            } catch (e) { notify("Failed", formatApiError(e)); }
             finally { setBusyId(null); }
           },
         },
@@ -87,14 +87,14 @@ export default function AdminPendingPayments() {
 
   const submitReject = async () => {
     if (!rejectFor) return;
-    if (rejectReason.trim().length < 3) { Alert.alert("Reason required", "Tell the user why (min 3 chars)."); return; }
+    if (rejectReason.trim().length < 3) { notify("Reason required", "Tell the user why (min 3 chars)."); return; }
     setBusyId(rejectFor.id);
     try {
       await api.post(`/admin/payments/${rejectFor.id}/reject`, { reason: rejectReason.trim() });
       setRejectFor(null);
       setRejectReason("");
       await load();
-    } catch (e) { Alert.alert("Failed", formatApiError(e)); }
+    } catch (e) { notify("Failed", formatApiError(e)); }
     finally { setBusyId(null); }
   };
 

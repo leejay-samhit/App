@@ -27,6 +27,7 @@ import { downloadPackedBackup } from "../../src/download";
 import { BackupRestoreCard } from "../../src/backup-restore-card";
 import { BackupPasswordModal } from "../../src/backup-password-modal";
 import { PhotoBackupCard } from "../../src/photo-backup-card";
+import { ResetProgress } from "../../src/reset-progress";
 import { notify } from "../../src/notify";
 
 type Mode = "account" | "vendor" | "app";
@@ -94,6 +95,7 @@ export default function AdminResetCenter() {
   // Nov 2026 — photo safeguard for the whole reset: what photo files would be
   // deleted and whether a separate photo backup can bring them back.
   const [media, setMedia] = useState<any>(null);
+  const [resetJob, setResetJob] = useState<string | null>(null);
   const [photosOk, setPhotosOk] = useState(false);
   useEffect(() => {
     if (mode !== "app") return;
@@ -170,9 +172,15 @@ export default function AdminResetCenter() {
           danger_pin: pin, user_id: picked?.id, mode: accountMode || "clear", backup_downloaded: downloaded, backup_skipped: skipped && !downloaded,
         }));
       }
-      const s = data?.summary || {};
-      const total = Object.values(s).reduce((a: number, b: any) => a + (Number(b) || 0), 0);
-      setResult(`✅ Done — ${total.toLocaleString("en-IN")} ${total === 1 ? "record" : "records"} cleared.\n${Object.entries(s).slice(0, 8).map(([k, v]) => `• ${k.replace(/_/g, " ")}: ${v}`).join("\n")}`);
+      if (mode === "app" && data?.job_id) {
+        // The server job reports its own verified status in the progress card.
+        setResetJob(data.job_id);
+        setResult(data.message || "");
+      } else {
+        const s = data?.summary || {};
+        const total = Object.values(s).reduce((a: number, b: any) => a + (Number(b) || 0), 0);
+        setResult(`✅ Done — ${total.toLocaleString("en-IN")} ${total === 1 ? "record" : "records"} cleared.\n${Object.entries(s).slice(0, 8).map(([k, v]) => `• ${k.replace(/_/g, " ")}: ${v}`).join("\n")}`);
+      }
       setPin(""); setPhrase(""); setDownloaded(false); setSkipped(false); setBackupFailed(false);
       if (accountMode === "delete") { setPicked(null); setManifest(null); search(); } else loadManifest();
     } catch (e) {
@@ -419,6 +427,7 @@ export default function AdminResetCenter() {
             <Text style={s.body}>{result}</Text>
           </View>
         ) : null}
+        {mode === "app" ? <ResetProgress key={resetJob || "latest"} jobId={resetJob} onFinished={loadManifest} /> : null}
       </ScrollView>
     </SafeAreaView>
   );

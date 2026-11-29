@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl, TouchableOpacity,
-  Modal, ScrollView, Platform, Alert, TextInput,
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  ActivityIndicator,
+  RefreshControl,
+  TouchableOpacity,
+  Modal,
+  ScrollView,
+  Platform,
+  TextInput,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -13,6 +22,7 @@ import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { downloadInvoicePdf, fetchInvoiceHtml } from "../../src/invoices";
 import { downloadText } from "../../src/download";
 import { SourceTabs } from "../../src/source-tabs";
+import { notify } from "../../src/notify";
 
 type Txn = {
   id: string;
@@ -159,13 +169,13 @@ export default function AdminTxns() {
       });
       if (out.ok) {
         const lines = Math.max(0, csv.trim().split("\n").length - 1);
-        Alert.alert(
+        notify(
           "Download ready",
           `${lines} registration payment${lines === 1 ? "" : "s"} exported.${out.method === "browser" ? "\n\nCheck your browser's Downloads folder." : ""}`,
         );
       }
     } catch {
-      Alert.alert("Download failed", "Please try again.");
+      notify("Download failed", "Please try again.");
     } finally {
       setExporting(false);
     }
@@ -194,7 +204,7 @@ export default function AdminTxns() {
       const { data } = await api.get<TxDetail>(`/transactions/${txnId}`);
       setDetail(data);
     } catch (e: any) {
-      Alert.alert("Failed to load detail", e?.response?.data?.detail || e?.message || "Try again");
+      notify("Failed to load detail", e?.response?.data?.detail || e?.message || "Try again");
     } finally {
       setDetailLoading(false);
     }
@@ -207,7 +217,7 @@ export default function AdminTxns() {
       const html = await fetchInvoiceHtml(detail.transaction.id);
       setInvoiceHtml(html);
     } catch (e: any) {
-      Alert.alert("Could not load invoice", e?.message || "Try again");
+      notify("Could not load invoice", e?.message || "Try again");
     } finally {
       setInvoiceBusy(false);
     }

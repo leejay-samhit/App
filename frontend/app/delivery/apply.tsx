@@ -4,8 +4,13 @@
 // is already a vendor or service provider.
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
-  ActivityIndicator, Alert,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -13,6 +18,7 @@ import { Stack, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { useAuth } from "../../src/auth";
 import { colors, spacing, radii } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 const VEHICLES = ["bike", "scooter", "cycle", "car", "van"];
 
@@ -63,7 +69,7 @@ export default function DeliveryApply() {
         address: address.trim(),
       });
       await refresh();
-      Alert.alert(
+      notify(
         "Application sent",
         "Admin will review your details and map the shops you deliver for.",
         [{ text: "OK", onPress: () => router.back() }],

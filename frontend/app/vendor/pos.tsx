@@ -3,7 +3,7 @@
 // split the payment across cash / UPI / card, then POST to
 // /api/vendor/me/pos/sales. Server recomputes totals and decrements stock.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Modal, ActivityIndicator, Alert, KeyboardAvoidingView, Platform } from "react-native";
+import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Modal, ActivityIndicator, KeyboardAvoidingView, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { Stack, useRouter } from "expo-router";
@@ -14,6 +14,7 @@ import {
   PosSaleItem, PosPayment, PosCustomer, PosPaymentMode,
   computeBillTotals, createSale, getPosSettings, peekInvoiceNo, PosSettings,
 } from "../../src/vendor-pos-client";
+import { notify } from "../../src/notify";
 
 type Product = { id: string; name: string; price: number; stock: number; category?: string; hsn?: string; unit?: string; gst_pct?: number };
 
@@ -57,7 +58,7 @@ export default function VendorPOS() {
       setSettings(s);
       setGstIncl(s.gst_inclusive);
       setInvoiceNo(inv);
-    } catch (e) { Alert.alert("Load failed", formatApiError(e)); }
+    } catch (e) { notify("Load failed", formatApiError(e)); }
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -99,9 +100,9 @@ export default function VendorPOS() {
   const totalPaid = useMemo(() => payments.reduce((s, p) => s + (Number(p.amount) || 0), 0), [payments]);
 
   const submit = async () => {
-    if (cart.length === 0) { Alert.alert("Empty cart", "Add at least one item."); return; }
+    if (cart.length === 0) { notify("Empty cart", "Add at least one item."); return; }
     if (Math.abs(totalPaid - totals.grand_total) > 0.5) {
-      Alert.alert("Payment mismatch", `Payments total ₹${totalPaid.toFixed(2)} but bill is ₹${totals.grand_total.toFixed(2)}.`); return;
+      notify("Payment mismatch", `Payments total ₹${totalPaid.toFixed(2)} but bill is ₹${totals.grand_total.toFixed(2)}.`); return;
     }
     setBusy(true);
     try {
@@ -119,8 +120,8 @@ export default function VendorPOS() {
       const detail = e?.response?.data?.detail;
       if (typeof detail === "object" && detail?.error === "stock_insufficient") {
         const names = (detail.items || []).map((r: any) => `${r.name} (need ${r.requested}, have ${r.available})`).join("\n");
-        Alert.alert("Not enough stock", names);
-      } else Alert.alert("Save failed", formatApiError(e));
+        notify("Not enough stock", names);
+      } else notify("Save failed", formatApiError(e));
     } finally { setBusy(false); }
   };
 

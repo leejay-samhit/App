@@ -1,5 +1,5 @@
 import { useCallback, useState, useEffect } from "react";
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Alert, Modal, TextInput, KeyboardAvoidingView, Platform, ScrollView } from "react-native";
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, KeyboardAvoidingView, Platform, ScrollView } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
@@ -9,6 +9,7 @@ import { useInfiniteList } from "../../src/use-infinite-list";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { useTabSwipe } from "../../src/use-swipe-pager";
 import { useSecureScreen } from "../../src/use-secure-screen";
+import { notify } from "../../src/notify";
 
 type Withdrawal = {
   id: string;
@@ -113,7 +114,7 @@ export default function AdminPayouts() {
   const onApprove = async (w: Withdrawal) => {
     setBusy(w.id);
     try { await api.post(`/admin/withdrawals/${w.id}/approve`); await load(); }
-    catch (e) { Alert.alert("Couldn't approve", formatApiError(e)); }
+    catch (e) { notify("Couldn't approve", formatApiError(e)); }
     finally { setBusy(null); }
   };
 
@@ -123,7 +124,7 @@ export default function AdminPayouts() {
     try {
       await api.post(`/admin/withdrawals/${rejectFor.id}/reject`, { reason: rejectReason.trim() });
       setRejectFor(null); setRejectReason(""); await load();
-    } catch (e) { Alert.alert("Couldn't reject", formatApiError(e)); }
+    } catch (e) { notify("Couldn't reject", formatApiError(e)); }
     finally { setBusy(null); }
   };
 
@@ -133,7 +134,7 @@ export default function AdminPayouts() {
     try {
       await api.post(`/admin/withdrawals/${completeFor.id}/complete`, { reference_number: completeRef.trim() });
       setCompleteFor(null); setCompleteRef(""); await load();
-    } catch (e) { Alert.alert("Couldn't complete", formatApiError(e)); }
+    } catch (e) { notify("Couldn't complete", formatApiError(e)); }
     finally { setBusy(null); }
   };
 
@@ -143,7 +144,7 @@ export default function AdminPayouts() {
     try {
       await api.post(`/admin/withdrawals/${instantFor.id}/approve-and-complete`, { reference_number: instantRef.trim() });
       setInstantFor(null); setInstantRef(""); await load();
-    } catch (e) { Alert.alert("Couldn't settle", formatApiError(e)); }
+    } catch (e) { notify("Couldn't settle", formatApiError(e)); }
     finally { setBusy(null); }
   };
 
@@ -155,10 +156,10 @@ export default function AdminPayouts() {
         ids: Array.from(selected),
         reference_prefix: batchPrefix.trim() || undefined,
       });
-      Alert.alert("Batch complete", `Settled: ${data.settled_count}\nSkipped: ${data.skipped_count}`);
+      notify("Batch complete", `Settled: ${data.settled_count}\nSkipped: ${data.skipped_count}`);
       setBatchOpen(false); setBatchPrefix(""); setSelected(new Set()); setSelectMode(false);
       await load();
-    } catch (e) { Alert.alert("Batch failed", formatApiError(e)); }
+    } catch (e) { notify("Batch failed", formatApiError(e)); }
     finally { setBusy(null); }
   };
 
@@ -319,7 +320,7 @@ export default function AdminPayouts() {
                 </TouchableOpacity>
                 <Text style={styles.toolbarSelected}>{selected.size} selected</Text>
                 <TouchableOpacity
-                  onPress={() => { if (selected.size === 0) { Alert.alert("Pick at least one"); return; } setBatchOpen(true); }}
+                  onPress={() => { if (selected.size === 0) { notify("Pick at least one"); return; } setBatchOpen(true); }}
                   disabled={selected.size === 0}
                   style={[styles.toolbarBtnPrimary, selected.size === 0 && { opacity: 0.5 }]}
                   testID="payouts-batch-settle"

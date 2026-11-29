@@ -1,0 +1,53 @@
+{
+  "summary": "Preview-only testing of the image registration jobs, image-library overview and storage, reset-job read paths, the error envelope and admin error log, the notification centre and the popup engine. No wipe or reset endpoint was called. 'Mark all as read' and 'clear' were not run against the buyer's 1,176 real notifications. Backend: 28/28 pytest pass. Every response has an X-Request-ID header. 404, 401 and 422 errors return the envelope, and the 422 one names the fields without echoing the submitted values. Diagnostics returns 401 without sign-in and 403 for a buyer. Notifications: list with category, category filters, unknown category gives 400, before cursor, unread-count, read/unread toggle, soft delete (DB row has deleted:true) and the IDOR check (404 for another user) all work. Registration: resume ran to completed (246 checked, 246 already registered, 0 failed), retry_failed with no failures gives 400, bad mode gives 400, pause works; overview and storage fields are present; search by sha256 and by vendor_id works. Reset jobs: latest works, unknown id gives 404, resume with a wrong PIN gives 401. Frontend at 390x844: the Notifications screen shows its header, the unread pill (1176), 'Mark all as read' and all 6 filter chips. The read toggle updates the dot and the pill. Remove opens a branded confirm popup with Cancel on the left and Remove on the right; Cancel and a backdrop tap do nothing, and Remove deletes the row. A forced 500 whose body held a raw traceback showed a friendly 'Something went wrong. Please try again shortly.' popup. No window.alert fired and no page errors occurred. The Image library overview, registration panel and Storage tab render correctly. Reset centre 'Whole app' renders without a crash and shows no ResetProgress card (no job exists). Profile renders. MAIN BUG: the notification filter chips filter only the 50 rows already loaded on the phone, not the server. Orders shows the empty state 'You're all caught up!' although the API has 870 unread order notifications. Unread shows 23 rows while the pill says 1175. A wrong-password login shows the inline 'Invalid credentials' text, not a popup (only one message, no duplicates). No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/notifications/me?before=", "issue": "The cursor compares created_at with a string. 5,828 rows store ISO strings but 21 store BSON datetimes. MongoDB never matches $lt:'<string>' against a datetime, so the datetime rows are skipped when paging. Store created_at one way only, or convert 'before' to the stored type."},
+      {"endpoint": "POST /api/notifications/me/{id}/read", "issue": "bool(payload.read) turns the string 'false' into True. It also does not filter deleted:{$ne:true}, so it can change soft-deleted rows."},
+      {"endpoint": "POST /api/admin/image-library/jobs/{id}/pause", "issue": "Returns 200 {ok:true} for an unknown or non-running job id. It should return 404 or 409."},
+      {"endpoint": "POST /api/admin/image-library/jobs/backfill", "issue": "The 'already running' check and the job insert are not atomic, so two starts at the same moment can create two running jobs. Use a unique partial index on status=running or a find_one_and_update lock."},
+      {"endpoint": "GET /api/admin/image-library/registration", "issue": "unregistered = stored_files - registered from estimated counts. Library rows also cover rejected or deleted files (248 registered vs 246 files), so the number can hide real unregistered files."},
+      {"endpoint": "POST /api/admin/system/reset-jobs/{id}/resume", "issue": "The PIN is checked before the job exists, so an unknown id with a wrong PIN returns 401 (as specified). The 404-for-unknown-id path could not be tested because the Danger PIN is unknown."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Notifications filter chips", "issue": "Orders, Payments, Chat, Updates and Unread filter the 50 loaded rows on the phone (notifications.tsx:79-80) instead of asking the server. Orders shows 'You're all caught up!' while the API has 870 unread order notifications. Unread shows 23 rows while the pill says 1175. Pass category / unread_only to GET /notifications/me and reset the cursor whenever the filter changes.", "testID": "notifs-filter-orders", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Login wrong password", "issue": "Only the inline text 'Invalid credentials' (login-error) appears, not a branded popup as the brief describes. There is one message and no duplicate or window.alert. Decide whether login errors should go through the popup engine.", "affected_testIDs": ["login-error", "login-submit-button"]}
+    ],
+    "design_issues": [
+      {"screen": "Notifications", "issues": ["The read toggle and remove icons are 20x21 px with hitSlop 10, about 40x41 px in total, which is under the 44 px minimum touch target.", "The Updates chip is off-screen at 390 px; the chip row scrolls sideways and nothing hints at that."]},
+      {"screen": "Image library > Registration panel", "issues": ["The disabled 'All photos registered' button has white text on a light purple background, which is low contrast."]}
+    ],
+    "react_native_issues": [
+      {"component": "window.alert bypass", "issue": "The admin user delete success message still calls window.alert on web and skips the PopupHost engine. Reference: /app/frontend/app/admin/users.tsx:1231"},
+      {"component": "PopupHost button sort", "issue": "[...buttons].sort((a) => a.style==='cancel' ? -1 : 1) uses an inconsistent comparator that ignores b. With two buttons and neither one 'cancel', the order depends on the JS engine (V8 vs Hermes), so it can differ on Android. Reference: /app/frontend/src/popup-host.tsx:62"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter146_errors_notifs_imagereg.py", "/app/test_reports/pytest/iter146.xml"],
+  "action_items": [
+    "HIGH: notifications.tsx: make the filter chips query the server (category=orders|payments|chat|updates, unread_only=true), reset items and the cursor when the filter changes, and only show the empty state when the server returns nothing.",
+    "Replace window.alert in app/admin/users.tsx:1231 with notify()/popup.success.",
+    "popup-host.tsx:62: use a stable ordering, e.g. [...buttons.filter(b=>b.style==='cancel'), ...buttons.filter(b=>b.style!=='cancel')].",
+    "Normalise notifications.created_at (21 rows are BSON datetimes, the rest ISO strings) so the 'before' cursor pages correctly.",
+    "mark_one: parse 'read' strictly as a boolean and skip rows marked deleted. pause: return 404 or 409 for an unknown or non-running job.",
+    "formatApiError: when the envelope branch handles a 401 whose detail is 'Not authenticated' or 'Invalid token', it shows that text raw. Map it to the 'session expired' sentence, as the detail branch does.",
+    "Optional: decide whether login errors should use the popup engine (they are inline today).",
+    "Make the notification read toggle and remove icons at least 44 px touch targets."
+  ],
+  "critical_code_review_comments": [
+    "errors.py: the envelope, request id and secret masking are sound. error_logs only records 5xx, so the diagnostics list is empty in preview (expected).",
+    "Every save to a file in /app/backend/tests restarts the backend (WatchFiles), which interrupts running registration jobs. The resumable design handles this, but test runs can show up as 'interrupted' jobs.",
+    "The fingerprint success popup uses FINGERPRINT_ON_TITLE/MESSAGE through popup.success (one 'Got it' button) in profile.tsx:134 and biometric-enroll-prompt.tsx:56, as specified. Not exercised (web)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter146_errors_notifs_imagereg.py (new)"],
+  "success_rate": {"backend": "100% (28/28)", "frontend": "~88% (the notification filter chips are wrong for paged data)"},
+  "seed_data_creation": "Created TEST_ notifications for testbuyer (4 in pytest plus 2 in UI tests) and deleted them by id afterwards. Started an image registration job with mode resume and then new (preview-safe; 0 new rows registered, 246 already registered). The read/unread toggle was put back to its original state. No real data was changed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin password comes from the ADMIN_PASSWORD process env var; the buyer password is in the credentials file. The web token lives in localStorage key 'auth_token'. The buyer has about 1,176 real unread notifications, so never run read-all or clear on it; seed TEST_ rows with a future created_at so they appear first. Never call wipe-all or reset-shop-catalogue on preview.",
+  "rca_of_issue": "Notifications filter: shown = items.filter(...) runs over the first page of 50 rows (newest first, mostly security 'New device signed in' rows), so order and payment rows further back are never fetched. loadMore also only fires on scroll; an empty filtered list never triggers it."
+}

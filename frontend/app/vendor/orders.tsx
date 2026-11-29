@@ -20,8 +20,19 @@
 import { useCallback, useState } from "react";
 import { useSwipePager } from "../../src/use-swipe-pager";
 import {
-  View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl, ScrollView,
-  TouchableOpacity, Image, Alert, Modal, TextInput, Linking, Platform,
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  ActivityIndicator,
+  RefreshControl,
+  ScrollView,
+  TouchableOpacity,
+  Image,
+  Modal,
+  TextInput,
+  Linking,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -32,6 +43,7 @@ import { OrderTimeline } from "../../src/order-timeline";
 import { FadeSlideIn, ListRowSkeleton } from "../../src/anim";
 import { downloadOrdersCsv, ExportOrderLike } from "../../src/exportOrdersCsv";
 import * as Clipboard from "expo-clipboard";
+import { notify } from "../../src/notify";
 
 type VendorSale = {
   id: string;
@@ -220,13 +232,13 @@ export default function VendorOrders() {
       await api.patch(`/vendor/orders/${orderId}/status`, { status });
       await load();
     } catch (e) {
-      Alert.alert("Couldn't update status", formatApiError(e));
+      notify("Couldn't update status", formatApiError(e));
     } finally { setBusy(null); }
   };
 
   const onExport = async () => {
     if (items.length === 0) {
-      Alert.alert("Nothing to export", "The current filter has no orders.");
+      notify("Nothing to export", "The current filter has no orders.");
       return;
     }
     setExporting(true);
@@ -248,7 +260,7 @@ export default function VendorOrders() {
         scope: "vendor",
       });
     } catch (e) {
-      Alert.alert("Export failed", formatApiError(e));
+      notify("Export failed", formatApiError(e));
     } finally { setExporting(false); }
   };
 
@@ -339,7 +351,7 @@ export default function VendorOrders() {
                     onPress={() => {
                       const num = String(item.recharge_account || "");
                       Clipboard.setStringAsync(num);
-                      Alert.alert("Number copied", `${num} copied — recharge it, then mark this order done.`);
+                      notify("Number copied", `${num} copied — recharge it, then mark this order done.`);
                     }}
                     testID={`vendor-order-recharge-${orderId}`}
                   >
@@ -425,7 +437,7 @@ export default function VendorOrders() {
                     } else if (addrLine) {
                       url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addrLine)}`;
                     } else {
-                      Alert.alert("No address available", "This order has no shipping address to open on the map.");
+                      notify("No address available", "This order has no shipping address to open on the map.");
                       return;
                     }
                     try {
@@ -437,7 +449,7 @@ export default function VendorOrders() {
                       }
                       await Linking.openURL(url);
                     } catch (e: any) {
-                      Alert.alert("Couldn't open Maps", e?.message || "Try copying the address instead.");
+                      notify("Couldn't open Maps", e?.message || "Try copying the address instead.");
                     }
                   };
                   return (
@@ -686,7 +698,7 @@ export default function VendorOrders() {
                     setEditingOrder(null);
                     await load();
                   } catch (e) {
-                    Alert.alert("Couldn't save", formatApiError(e));
+                    notify("Couldn't save", formatApiError(e));
                   } finally { setSavingInfo(false); }
                 }}
                 style={[styles.modalBtn, styles.modalPrimary, savingInfo && { opacity: 0.6 }]}

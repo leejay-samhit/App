@@ -12,14 +12,16 @@ import { ScrollView } from "react-native";
 import { colors, spacing } from "../../src/theme";
 import { OverviewTab } from "../../src/image-library/overview-tab";
 import { ImageList } from "../../src/image-library/image-list";
+import { StorageTab } from "../../src/image-library/storage-tab";
 import { CompareSheet } from "../../src/image-library/compare-sheet";
 import { ui } from "../../src/image-library/ui";
 
-type Tab = "overview" | "review" | "library";
+type Tab = "overview" | "review" | "library" | "storage";
 const TABS: { k: Tab; l: string; i: any }[] = [
   { k: "overview", l: "Overview", i: "bar-chart-2" },
   { k: "review", l: "Review", i: "eye" },
   { k: "library", l: "Library", i: "grid" },
+  { k: "storage", l: "Storage", i: "hard-drive" },
 ];
 
 export default function AdminImageLibrary() {
@@ -48,6 +50,8 @@ export default function AdminImageLibrary() {
           </ScrollView>
         ) : tab === "review" ? (
           <ImageList fixedStatus="pending_review" onOpen={setOpen} refreshKey={tick} />
+        ) : tab === "storage" ? (
+          <StorageTab />
         ) : (
           <ImageList onOpen={setOpen} refreshKey={tick} />
         )}

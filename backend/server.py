@@ -221,6 +221,9 @@ from core.idempotency import IdempotencyMiddleware  # noqa: E402
 app.add_middleware(IdempotencyMiddleware)
 app.state.limiter = _rate_limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_handler)
+# Nov 2026 — request ids, one error envelope, no stack traces to clients, admin error log.
+from core import errors as _errors  # noqa: E402
+_errors.install(app)
 
 
 # Jun 2026 (Phase 5B) — OVERSIZED RESPONSE WATCHDOG.
@@ -3727,27 +3730,51 @@ async def admin_wipe_all(
     seed_id = seed["id"] if seed else admin["id"]
 
     from routes.backup import REFERENCE_COLLECTIONS
+    from core import reset_engine
+    from core.batch_jobs import lease_holder
     keep_collections = {
         "settings", "branding",
         "db_snapshots", "db_snapshot_chunks",   # historical backups must survive a wipe
-        "reset_history",                        # who reset what, when (Nov 2026)
+        "backup_file_jobs", "backup_file_chunks",  # prepared backup files (incl. photo backups) are never live data
+        "reset_history", "reset_jobs",          # who reset what, when + this reset's own progress
         *REFERENCE_COLLECTIONS,                 # pincode catalogue is reference data
     }
+    if await lease_holder("image_registration"):
+        raise HTTPException(status_code=409, detail="Photo registration is running. Pause it in Image library first.")
+    try:
+        job = await reset_engine.start(actor=admin, keep_user_id=seed_id, keep_collections=sorted(keep_collections), meta={
+            "backup_skipped": bool(payload.backup_skipped and not payload.backup_downloaded),
+            "photos_deleted": _media["photo_files"], "photos_recoverable": _media["recoverable"],
+            "last_photo_backup": (_media["last_photo_backup"] or {}).get("created_at"),
+        })
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    # Short resets finish inside this request (older app builds show the summary);
+    # big ones keep running in the background and the Reset centre shows progress.
+    for _ in range(40):
+        await asyncio.sleep(0.5)
+        cur = await reset_engine.get(job["id"])
+        if cur and cur["status"] != "running":
+            job = cur
+            break
+    else:
+        job = await reset_engine.get(job["id"]) or job
+    summary = {f"{c}_deleted": v["deleted"] for c, v in (job.get("collections") or {}).items() if v.get("deleted")}
+    done = job["status"] == "completed"
+    return {
+        "ok": job["status"] in ("completed", "running"),
+        "job_id": job["id"], "status": job["status"], "job": job,
+        "summary": summary, "collections_cleared": len(summary),
+        "message": ("App reset to zero and verified. Only settings, branding, backups, reset history and the super-admin login remain."
+                    if done else "Reset is running in the background — follow its progress in the Reset centre."
+                    if job["status"] == "running" else f"Reset {job['status'].replace('_', ' ')}: {job.get('last_error') or 'see the progress panel'}"),
+    }
 
-    summary: Dict[str, int] = {}
-    for coll in await db.list_collection_names():
-        if coll in keep_collections or coll == "users":
-            continue
-        try:
-            res = await db[coll].delete_many({})
-            if res.deleted_count:
-                summary[f"{coll}_deleted"] = res.deleted_count
-        except Exception as e:
-            logging.warning(f"wipe-all: {coll} skipped: {e}")
 
-    users_res = await db.users.delete_many({"id": {"$ne": seed_id}})
-    summary["users_deleted"] = users_res.deleted_count
-
+async def _finish_whole_reset(job: Dict[str, Any]) -> None:
+    """Runs once at the end of a whole-app reset job (also after a Resume)."""
+    seed_id = job["keep_user_id"]
+    summary = {f"{c}_deleted": v["deleted"] for c, v in (job.get("collections") or {}).items() if v.get("deleted")}
     await db.users.update_one({"id": seed_id}, {"$set": {
         "wallet_balance": 0.0,
         "total_earned": 0.0,
@@ -3778,26 +3805,31 @@ async def admin_wipe_all(
         bust_products_public_caches()
     except Exception:
         pass
+    # In-process photo caches must not keep serving files that no longer exist.
+    try:
+        from routes.images import _CACHE as _photo_cache, drop_photo
+        for _k in list(_photo_cache):
+            drop_photo(_k.split("|")[0])
+        from core.image_store import _URL_HOT
+        _URL_HOT.clear()
+    except Exception:
+        pass
 
     # Audit last so this entry survives the wipe.
     await db.reset_history.insert_one({
-        "id": str(uuid.uuid4()), "kind": "whole_app", "at": datetime.now().timestamp(), "by": admin["id"],
-        "by_email": admin.get("email"), "summary": summary,
-        "backup_skipped": bool(payload.backup_skipped and not payload.backup_downloaded),
-        "photos_deleted": _media["photo_files"], "photos_recoverable": _media["recoverable"],
-        "last_photo_backup": (_media["last_photo_backup"] or {}).get("created_at"),
+        "id": str(uuid.uuid4()), "kind": "whole_app", "at": datetime.now().timestamp(), "by": job.get("by"),
+        "by_email": job.get("by_email"), "summary": summary, "job_id": job["id"],
+        "backup_skipped": job.get("backup_skipped"),
+        "photos_deleted": job.get("photos_deleted"), "photos_recoverable": job.get("photos_recoverable"),
+        "last_photo_backup": job.get("last_photo_backup"),
+        "verification": job.get("verification"), "kept_collections": job.get("kept_collections"),
     })
     await _audit_log(
-        admin, "system.wipe_all", "system", "all",
-        {"collections_cleared": len(summary), "summary": summary,
-         "preserved": ["settings", "branding", "seed_admin", "db_snapshots", "pincodes"]},
+        {"id": job.get("by"), "email": job.get("by_email")}, "system.wipe_all", "system", "all",
+        {"collections_cleared": len(summary), "summary": summary, "job_id": job["id"],
+         "verification_passed": (job.get("verification") or {}).get("passed"),
+         "preserved": job.get("kept_collections")},
     )
-    return {
-        "ok": True,
-        "summary": summary,
-        "collections_cleared": len(summary),
-        "message": "App reset to zero. Only settings, branding and the super-admin login remain.",
-    }
 
 
 # ------------------ Admin: Settings (Payout Structure) ------------------
@@ -8220,6 +8252,14 @@ async def on_startup():
         from core import image_library as _image_library
         try:
             await _image_library.ensure_indexes()
+            from core import image_registration as _img_reg, reset_engine as _reset_engine
+            await _img_reg.ensure_indexes()
+            await db.reset_jobs.create_index("id", unique=True)
+            await db.reset_jobs.create_index([("started_at", -1)])
+            await db.error_logs.create_index([("at", -1)])
+            await db.error_logs.create_index([("category", 1), ("at", -1)])
+            if _finish_whole_reset not in _reset_engine.finalizers:
+                _reset_engine.finalizers.append(_finish_whole_reset)
         except Exception as _e:
             logging.warning(f"image library indexes: {_e}")
         # Phase 2 — returns / inventory-restoration lookups + guards.

@@ -16,9 +16,20 @@
  */
 import { useCallback, useMemo, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, FlatList, TouchableOpacity,
-  Modal, TextInput, ActivityIndicator, Alert, Image, Platform,
-  KeyboardAvoidingView, Switch, RefreshControl,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  FlatList,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  ActivityIndicator,
+  Image,
+  Platform,
+  KeyboardAvoidingView,
+  Switch,
+  RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather, MaterialCommunityIcons, MaterialIcons } from "@expo/vector-icons";
@@ -27,6 +38,7 @@ import * as ImageManipulator from "expo-image-manipulator";
 import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type Pack = "feather" | "mci" | "mat";
 type Cat = {
@@ -126,7 +138,7 @@ export default function AdminShopCategories() {
       const { data } = await api.get<{ items: Cat[] }>("/admin/shop-categories");
       setItems(data.items || []);
     } catch (e) {
-      Alert.alert("Failed to load", formatApiError(e));
+      notify("Failed to load", formatApiError(e));
     } finally {
       setLoading(false);
     }
@@ -169,7 +181,7 @@ export default function AdminShopCategories() {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert("Permission needed", "We need photo library access to upload an icon image.");
+        notify("Permission needed", "We need photo library access to upload an icon image.");
         return;
       }
       const res = await ImagePicker.launchImageLibraryAsync({
@@ -189,14 +201,14 @@ export default function AdminShopCategories() {
       const data = `data:image/jpeg;base64,${compressed.base64}`;
       setFImage(data);
     } catch (e) {
-      Alert.alert("Couldn't pick image", String(e));
+      notify("Couldn't pick image", String(e));
     }
   };
 
   const onSave = async () => {
     const name = fName.trim();
     if (!name) {
-      Alert.alert("Name required", "Please enter a category name.");
+      notify("Name required", "Please enter a category name.");
       return;
     }
     setBusy(true);
@@ -222,14 +234,14 @@ export default function AdminShopCategories() {
       closeForm();
       await load();
     } catch (e) {
-      Alert.alert("Save failed", formatApiError(e));
+      notify("Save failed", formatApiError(e));
     } finally {
       setBusy(false);
     }
   };
 
   const onDelete = async (c: Cat) => {
-    Alert.alert(
+    notify(
       `Delete "${c.name}"?`,
       "This will remove the category from the customer Shop and the product form.",
       [
@@ -242,7 +254,7 @@ export default function AdminShopCategories() {
               await api.delete(`/admin/shop-categories/${c.id}`);
               await load();
             } catch (e) {
-              Alert.alert("Delete failed", formatApiError(e));
+              notify("Delete failed", formatApiError(e));
             }
           },
         },

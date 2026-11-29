@@ -16,8 +16,16 @@
  */
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-  ActivityIndicator, Switch, Alert, Platform, RefreshControl,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  ActivityIndicator,
+  Switch,
+  Platform,
+  RefreshControl,
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -26,6 +34,7 @@ import { useRouter } from "expo-router";
 
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type Config = {
   enabled: boolean;
@@ -69,7 +78,7 @@ export default function AdminSmsGateway() {
       setCfg(data);
       setSim(data.sim_number?.replace("+91", "") || "");
     } catch (e) {
-      Alert.alert("Could not load", formatApiError(e));
+      notify("Could not load", formatApiError(e));
     } finally { setLoading(false); }
   }, []);
 
@@ -81,7 +90,7 @@ export default function AdminSmsGateway() {
       await api.patch("/admin/sms-gateway/config", body);
       await load();
     } catch (e) {
-      Alert.alert("Could not save", formatApiError(e));
+      notify("Could not save", formatApiError(e));
       await load();
     } finally { setSaving(false); }
   };
@@ -93,7 +102,7 @@ export default function AdminSmsGateway() {
 
   const testSend = async () => {
     const digits = testTo.replace(/\D/g, "").slice(-10);
-    if (digits.length !== 10) { Alert.alert("Check the number", "Enter a 10-digit mobile number."); return; }
+    if (digits.length !== 10) { notify("Check the number", "Enter a 10-digit mobile number."); return; }
     setTesting(true); setResult("");
     try {
       const { data } = await api.post<any>("/admin/sms-gateway/test-send", {

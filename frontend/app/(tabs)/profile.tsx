@@ -9,7 +9,6 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Alert,
   RefreshControl,
   Image,
   Modal,
@@ -24,8 +23,11 @@ import { api, formatApiError } from "../../src/api";
 import { useAuth } from "../../src/auth";
 import { colors, radii, spacing } from "../../src/theme";
 import { ConfirmDialog } from "../../src/confirm-dialog";
+import { popup } from "../../src/popup";
+import { FINGERPRINT_ON_MESSAGE, FINGERPRINT_ON_TITLE } from "../../src/biometric-enroll-prompt";
 import { GradientCard } from "../../src/gradient-card";
 import { useBackToInitialTab } from "../../src/use-double-tap-exit";
+import { notify } from "../../src/notify";
 
 export default function ProfileScreen() {
   useBackToInitialTab();
@@ -60,7 +62,7 @@ export default function ProfileScreen() {
       // here — gallery is enough for a single profile picture.
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert(
+        notify(
           "Photo access needed",
           "Please allow photo access from settings so you can pick a profile picture.",
         );
@@ -85,14 +87,14 @@ export default function ProfileScreen() {
       await api.post("/users/me/profile-image", { image_data_url: dataUrl });
       await refresh();
     } catch (e: any) {
-      Alert.alert("Couldn't update photo", formatApiError(e));
+      notify("Couldn't update photo", formatApiError(e));
     } finally {
       setAvatarUploading(false);
     }
   }, [refresh]);
 
   const onRemoveAvatar = useCallback(() => {
-    Alert.alert("Remove profile photo?", "Your avatar will fall back to the first letter of your name.", [
+    notify("Remove profile photo?", "Your avatar will fall back to the first letter of your name.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Remove",
@@ -103,7 +105,7 @@ export default function ProfileScreen() {
             await api.delete("/users/me/profile-image");
             await refresh();
           } catch (e: any) {
-            Alert.alert("Couldn't remove photo", formatApiError(e));
+            notify("Couldn't remove photo", formatApiError(e));
           } finally {
             setAvatarUploading(false);
           }
@@ -114,8 +116,7 @@ export default function ProfileScreen() {
 
   // Nov-2026 — fingerprint changes are confirmed in a compact in-app dialog
   // instead of the stock OS alert, and the result is reported the same way.
-  const [bioDialog, setBioDialog] = useState<null | "enable" | "disable" | "done-on" | "done-off" | "error">(null);
-  const [bioError, setBioError] = useState("");
+  const [bioDialog, setBioDialog] = useState<null | "enable" | "disable">(null);
 
   const onToggleBiometric = useCallback(() => {
     setBioDialog(biometricReady ? "disable" : "enable");
@@ -127,10 +128,13 @@ export default function ProfileScreen() {
     try {
       if (turningOn) await enableBiometric();
       else await disableBiometric();
-      setBioDialog(turningOn ? "done-on" : "done-off");
+      // One branded confirmation, only after the change really succeeded;
+      // turning it OFF just closes the dialog (the switch shows the new state).
+      setBioDialog(null);
+      if (turningOn) popup.success(FINGERPRINT_ON_MESSAGE, FINGERPRINT_ON_TITLE);
     } catch (e: any) {
-      setBioError(e?.message || "Your device did not confirm the change.");
-      setBioDialog("error");
+      setBioDialog(null);
+      popup.error(e?.message || "Your device did not confirm the change.", "Fingerprint login was not changed");
     } finally {
       setBioBusy(false);
     }
@@ -169,7 +173,7 @@ export default function ProfileScreen() {
       const r = await api.patch("/users/me/privacy", { profile_visibility: level });
       setPrivacyVis(r.data?.profile_visibility || level);
     } catch (e: any) {
-      Alert.alert("Couldn't update", e?.response?.data?.detail || "Try again.");
+      notify("Couldn't update", e?.response?.data?.detail || "Try again.");
     } finally {
       setPrivacySaving(null);
     }
@@ -652,25 +656,6 @@ export default function ProfileScreen() {
         onConfirm={applyBiometricChange}
         onCancel={() => setBioDialog(null)}
         testID="profile-biometric-dialog"
-      />
-
-      <ConfirmDialog
-        visible={bioDialog === "done-on" || bioDialog === "done-off" || bioDialog === "error"}
-        icon={bioDialog === "error" ? "alert-triangle" : bioDialog === "done-on" ? "check-circle" : "unlock"}
-        iconTint={bioDialog === "error" ? colors.error : bioDialog === "done-on" ? colors.success : colors.textMuted}
-        title={bioDialog === "error"
-          ? "Could not update fingerprint login"
-          : bioDialog === "done-on" ? "Fingerprint login is on" : "Fingerprint login is off"}
-        body={bioDialog === "error"
-          ? bioError
-          : bioDialog === "done-on"
-            ? "Tap \u201CSign in with fingerprint\u201D next time you open Slangcart."
-            : "Sign in with your email and password from now on."}
-        confirmLabel="Got it"
-        cancelLabel="Close"
-        onConfirm={() => setBioDialog(null)}
-        onCancel={() => setBioDialog(null)}
-        testID="profile-biometric-result"
       />
 
       {/* Full-screen avatar preview — opens when user taps their photo.

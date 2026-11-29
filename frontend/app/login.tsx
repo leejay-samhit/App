@@ -9,7 +9,6 @@ import {
   Platform,
   ScrollView,
   ActivityIndicator,
-  Alert,
   useWindowDimensions,
 } from "react-native";
 import { useRouter, Link } from "expo-router";
@@ -25,6 +24,7 @@ import { FestivalStrip } from "../src/festival-decor";
 import { GoogleSignInButton } from "../src/google-signin-button";
 import { MobileOtpCard } from "../src/mobile-otp-card";
 import Animated, { FadeInDown } from "react-native-reanimated";
+import { notify } from "../src/notify";
 
 /** Failed fingerprint scans allowed before the password form opens itself. */
 const MAX_BIO_TRIES = 3;
@@ -171,7 +171,7 @@ export default function Login() {
   // else. This is the ONLY in-app path to unlock the password form when
   // biometric is enabled.
   const onUseDifferentAccount = () => {
-    Alert.alert(
+    notify(
       "Switch account?",
       "Fingerprint login will be disabled and the saved session for " +
         (biometricEmailHint || "this account") +
@@ -188,7 +188,7 @@ export default function Login() {
               setForcePassword(true);
               setError("");
             } catch (e: any) {
-              Alert.alert("Could not switch account", e?.message || "Try again");
+              notify("Could not switch account", e?.message || "Try again");
             }
           },
         },

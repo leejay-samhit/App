@@ -1,19 +1,20 @@
 // POS settings — mirrors /vendor/settings on the web.
 import React, { useCallback, useEffect, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Switch } from "react-native";
+import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, KeyboardAvoidingView, Platform, Switch } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { Stack, useRouter } from "expo-router";
 import { colors, spacing } from "../../src/theme";
 import { getPosSettings, updatePosSettings, PosSettings } from "../../src/vendor-pos-client";
 import { formatApiError } from "../../src/api";
+import { notify } from "../../src/notify";
 
 export default function VendorPosSettings() {
   const router = useRouter();
   const [s, setS] = useState<PosSettings | null>(null);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => { (async () => { try { setS(await getPosSettings()); } catch (e) { Alert.alert("Load failed", formatApiError(e)); } })(); }, []);
+  useEffect(() => { (async () => { try { setS(await getPosSettings()); } catch (e) { notify("Load failed", formatApiError(e)); } })(); }, []);
 
   const save = useCallback(async () => {
     if (!s) return;
@@ -21,8 +22,8 @@ export default function VendorPosSettings() {
     try {
       const updated = await updatePosSettings(s);
       setS(updated);
-      Alert.alert("Saved", "Your POS settings are updated.");
-    } catch (e) { Alert.alert("Save failed", formatApiError(e)); }
+      notify("Saved", "Your POS settings are updated.");
+    } catch (e) { notify("Save failed", formatApiError(e)); }
     finally { setSaving(false); }
   }, [s]);
 

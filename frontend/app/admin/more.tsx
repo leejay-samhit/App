@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -6,6 +6,7 @@ import { api } from "../../src/api";
 import { useAuth } from "../../src/auth";
 import { downloadText } from "../../src/download";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 const ITEMS = [
   { icon: "message-circle", label: "Chat (team + users)", route: "/admin/chat" },
@@ -74,13 +75,13 @@ export default function More() {
       const out = await downloadText({ filename, content: csv, mimeType: "text/csv" });
       if (out.ok) {
         const lines = csv.split("\n").length - 1;
-        Alert.alert(
+        notify(
           "Export ready",
           `${lines} ${kind} row${lines === 1 ? "" : "s"} exported.${out.method === "browser" ? "\n\nCheck your browser's Downloads folder." : ""}`,
         );
       }
     } catch {
-      Alert.alert("Export failed", "Please try again.");
+      notify("Export failed", "Please try again.");
     }
   };
 

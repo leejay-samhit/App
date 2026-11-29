@@ -22,7 +22,6 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
-  Alert,
   TextInput,
   Modal,
   Linking,
@@ -36,6 +35,7 @@ import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { ShopHome } from "../../src/shop-home";
 import { getCurrentCoords, formatDistance, formatActiveAgo } from "../../src/location";
 import { useDoubleTapExit } from "../../src/use-double-tap-exit";
+import { notify } from "../../src/notify";
 
 type ServiceCategory = {
   id: string;
@@ -149,7 +149,7 @@ export default function ShopScreen({ forcedMode }: { forcedMode?: Mode } = {}) {
     try {
       const c = await getCurrentCoords();
       if (!c) {
-        Alert.alert(
+        notify(
           "Location unavailable",
           Platform.OS === "web"
             ? "Your browser blocked location access. Allow it in the address-bar lock icon and try again."
@@ -205,7 +205,7 @@ export default function ShopScreen({ forcedMode }: { forcedMode?: Mode } = {}) {
   }, [searchQ, pincodeQ, categoryId, subcategoryId, languageQ, myCoords, mode, loadServices]);
 
   const bookService = async (provider: ServiceProvider) => {
-    Alert.alert(
+    notify(
       `Book ${provider.service_name}?`,
       `${provider.name} • ₹${provider.service_charge} will be deducted from your wallet.`,
       [
@@ -216,10 +216,10 @@ export default function ShopScreen({ forcedMode }: { forcedMode?: Mode } = {}) {
             setBookingId(provider.id);
             try {
               await api.post(`/services/${provider.id}/book`, { notes: null });
-              Alert.alert("Booked", `Your booking is confirmed. ${provider.name} has been notified.`);
+              notify("Booked", `Your booking is confirmed. ${provider.name} has been notified.`);
               setContactOf(null);
             } catch (e) {
-              Alert.alert("Booking failed", formatApiError(e));
+              notify("Booking failed", formatApiError(e));
             } finally {
               setBookingId(null);
             }
@@ -232,7 +232,7 @@ export default function ShopScreen({ forcedMode }: { forcedMode?: Mode } = {}) {
   const callOrCopy = (phone?: string) => {
     if (!phone) return;
     const url = `tel:${phone}`;
-    Linking.openURL(url).catch(() => Alert.alert("Phone", phone));
+    Linking.openURL(url).catch(() => notify("Phone", phone));
   };
 
   // ============ Shop Home Screen ============

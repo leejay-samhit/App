@@ -5,7 +5,11 @@
 // services tab as a colored dot.
 import { useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert,
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -13,6 +17,7 @@ import { useRouter } from "expo-router";
 import { api, formatApiError } from "../src/api";
 import { useAuth } from "../src/auth";
 import { colors, radii, spacing } from "../src/theme";
+import { notify } from "../src/notify";
 
 type Status = "available" | "busy" | "offline";
 
@@ -41,7 +46,7 @@ export default function ServiceAvailability() {
       setStatus(s);
       try { await refresh(); } catch {}
     } catch (e) {
-      Alert.alert("Couldn't update", formatApiError(e));
+      notify("Couldn't update", formatApiError(e));
     } finally {
       setSaving(null);
     }

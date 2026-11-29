@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
@@ -21,6 +20,7 @@ import {
   fetchOnboardingTerms, buildAcceptedTerms,
   PROVIDER_TERMS_FALLBACK, OnboardingTermsBlock,
 } from "../../src/onboardingTerms";
+import { notify } from "../../src/notify";
 
 type Category = {
   id: string;
@@ -156,7 +156,7 @@ export default function ServiceApply() {
 
   const showError = (msg: string) => {
     setFormError(msg);
-    Alert.alert("Heads up", msg);
+    notify("Heads up", msg);
   };
 
   const submit = async () => {
@@ -190,14 +190,14 @@ export default function ServiceApply() {
           languages,
           visit_charge: visitCharge.trim() === "" ? undefined : Number(visitCharge),
         });
-        Alert.alert("Saved", "Your service details have been updated.", [
+        notify("Saved", "Your service details have been updated.", [
           { text: "OK", onPress: () => router.back() },
         ]);
         setEditing(false);
       } catch (e) {
         const msg = formatApiError(e);
         setFormError(msg);
-        Alert.alert("Could not save", msg);
+        notify("Could not save", msg);
       } finally {
         setSubmitting(false);
       }
@@ -227,13 +227,13 @@ export default function ServiceApply() {
         // Sept 2026 — Audit-log block (mirrors web payload).
         accepted_terms: buildAcceptedTerms(termsBlock),
       });
-      Alert.alert("Submitted", "Your service application is under review.", [
+      notify("Submitted", "Your service application is under review.", [
         { text: "OK", onPress: () => router.back() },
       ]);
     } catch (e) {
       const msg = formatApiError(e);
       setFormError(msg);
-      Alert.alert("Could not submit", msg);
+      notify("Could not submit", msg);
     } finally {
       setSubmitting(false);
     }

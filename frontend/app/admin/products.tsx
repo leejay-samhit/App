@@ -386,7 +386,7 @@ export default function AdminProducts() {
       await load();
     } catch (e) {
       setRepairNote("");
-      Alert.alert("Image repair failed", formatApiError(e));
+      notify("Image repair failed", formatApiError(e));
     } finally {
       setRepairBusy(false);
     }
@@ -427,12 +427,12 @@ export default function AdminProducts() {
       });
       setBulkConfirm(null);
       await load();
-      Alert.alert(
+      notify(
         publish ? "Published" : "Unpublished",
         `${r.data?.updated ?? 0} product${(r.data?.updated ?? 0) === 1 ? "" : "s"} updated.`,
       );
     } catch (e) {
-      Alert.alert("Bulk action failed", formatApiError(e));
+      notify("Bulk action failed", formatApiError(e));
     } finally { setBulkBusy(false); }
   };
 
@@ -1051,7 +1051,7 @@ function InterestedModal({ product, onClose }: { product: Product | null; onClos
     setLoading(true);
     api.get<{ users: InterestedUser[]; interested_count: number }>(`/products/${product.id}/interested`)
       .then((r) => setUsers(r.data.users || []))
-      .catch((e) => Alert.alert("Couldn't load", formatApiError(e)))
+      .catch((e) => notify("Couldn't load", formatApiError(e)))
       .finally(() => setLoading(false));
   }, [product]));
 

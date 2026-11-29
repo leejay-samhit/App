@@ -15,8 +15,16 @@
  */
 import React, { useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Alert,
-  ActivityIndicator, Image, Platform, KeyboardAvoidingView,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  ActivityIndicator,
+  Image,
+  Platform,
+  KeyboardAvoidingView,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -25,6 +33,7 @@ import * as ImagePicker from "expo-image-picker";
 import { api, formatApiError } from "../../src/api";
 import { useAuth } from "../../src/auth";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type Audience = "all" | "providers" | "vendors" | "users";
 
@@ -80,9 +89,9 @@ export default function AdminBroadcastScreen() {
         `Push key on server: ${data.key_configured ? "live" : "not set yet"}`,
         `This account's device: ${data.device_registration?.status || "never registered"}`,
       ];
-      Alert.alert(data.ok ? "Test sent" : "Test could not be delivered", lines.join("\n"));
+      notify(data.ok ? "Test sent" : "Test could not be delivered", lines.join("\n"));
     } catch (e) {
-      Alert.alert("Couldn't send the test", formatApiError(e));
+      notify("Couldn't send the test", formatApiError(e));
     } finally { setTesting(false); }
   };
 
@@ -110,7 +119,7 @@ export default function AdminBroadcastScreen() {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (perm.status !== "granted") {
-        Alert.alert("Permission needed", "Photo library access is needed to attach an image.");
+        notify("Permission needed", "Photo library access is needed to attach an image.");
         return;
       }
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -125,21 +134,21 @@ export default function AdminBroadcastScreen() {
       const mime = a.mimeType || "image/jpeg";
       setImageDataUrl(`data:${mime};base64,${a.base64}`);
     } catch (_e: any) {
-      Alert.alert("Couldn't attach image", _e?.message || "Try again.");
+      notify("Couldn't attach image", _e?.message || "Try again.");
     }
   };
 
   const onSend = () => {
     if (!title.trim()) {
-      Alert.alert("Title required", "Add a short headline so users know what to expect.");
+      notify("Title required", "Add a short headline so users know what to expect.");
       return;
     }
     if (!message.trim()) {
-      Alert.alert("Message required", "Compose at least one line of content.");
+      notify("Message required", "Compose at least one line of content.");
       return;
     }
     const aud = AUDIENCES.find((a) => a.key === audience);
-    Alert.alert(
+    notify(
       "Send broadcast?",
       `This will deliver to ${aud?.label} as a push notification and a pinned message in their chat. Continue?`,
       [
@@ -160,9 +169,9 @@ export default function AdminBroadcastScreen() {
               await api.post("/admin/broadcasts", payload);
               setTitle(""); setMessage(""); setLinkUrl(""); setImageDataUrl(null);
               await loadHistory();
-              Alert.alert("Broadcast sent", "Your announcement is on its way.");
+              notify("Broadcast sent", "Your announcement is on its way.");
             } catch (e) {
-              Alert.alert("Couldn't send", formatApiError(e));
+              notify("Couldn't send", formatApiError(e));
             } finally {
               setSending(false);
             }

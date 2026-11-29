@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, FlatList, Modal, TextInput, TouchableOpacity, ActivityIndicator, Alert, RefreshControl, Image, KeyboardAvoidingView, Platform } from "react-native";
+import { View, Text, StyleSheet, ScrollView, FlatList, Modal, TextInput, TouchableOpacity, ActivityIndicator, RefreshControl, Image, KeyboardAvoidingView, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -10,6 +10,7 @@ import { RichProductEditor } from "../../src/rich-product-editor";
 import { FadeSlideIn, StatCardSkeleton, ListRowSkeleton } from "../../src/anim";
 import { useSwipePager } from "../../src/use-swipe-pager";
 import { ProductImage } from "../../src/product-image";
+import { notify } from "../../src/notify";
 
 /** Products fetched per page by the vendor dashboard list. */
 const PRODUCT_PAGE = 250;   // Nov 2026 — owner asked for 250 per page
@@ -144,7 +145,7 @@ export default function VendorDashboard() {
       // If 403 (not approved), redirect to apply
       const msg = formatApiError(e);
       if (String(msg).toLowerCase().includes("vendor")) router.replace("/vendor/apply" as any);
-      else Alert.alert("Error", msg);
+      else notify("Error", msg);
     }
     finally { setLoading(false); setRefreshing(false); }
   }, [router]);
@@ -174,11 +175,11 @@ export default function VendorDashboard() {
   };
 
   const onDeleteProduct = (p: Product) => {
-    Alert.alert("Delete product?", `\"${p.name}\" will be removed permanently.`, [
+    notify("Delete product?", `\"${p.name}\" will be removed permanently.`, [
       { text: "Cancel", style: "cancel" },
       { text: "Delete", style: "destructive", onPress: async () => {
         try { await api.delete(`/vendor/me/products/${p.id}`); await load(); }
-        catch (e) { Alert.alert("Couldn't delete", formatApiError(e)); }
+        catch (e) { notify("Couldn't delete", formatApiError(e)); }
       }}
     ]);
   };
@@ -193,7 +194,7 @@ export default function VendorDashboard() {
       setAnsweringQid(null);
       await load();
     } catch (e) {
-      Alert.alert("Couldn't post answer", formatApiError(e));
+      notify("Couldn't post answer", formatApiError(e));
     } finally { setSubmittingAnswer(false); }
   };
 
@@ -555,7 +556,7 @@ export default function VendorDashboard() {
                             try {
                               const r = await api.get<{ users: InterestedUser[] }>(`/products/${item.id}/interested`);
                               setInterestedUsers(r.data.users || []);
-                            } catch (e) { Alert.alert("Couldn't load", formatApiError(e)); }
+                            } catch (e) { notify("Couldn't load", formatApiError(e)); }
                             finally { setInterestedLoading(false); }
                           }}
                           testID={`vendor-interested-${item.id}`}
@@ -782,7 +783,7 @@ export default function VendorDashboard() {
           setEditorOpen(false);
           await load();
           if (wasLive) {
-            Alert.alert(
+            notify(
               "Sent for approval",
               "Your changes are saved, but the product stays hidden from the shop until an admin approves them.",
             );

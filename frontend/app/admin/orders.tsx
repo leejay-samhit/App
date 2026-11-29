@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { View, Text, StyleSheet, FlatList, ScrollView, Modal, ActivityIndicator, RefreshControl, TouchableOpacity, Image, Alert } from "react-native";
+import { View, Text, StyleSheet, FlatList, ScrollView, Modal, ActivityIndicator, RefreshControl, TouchableOpacity, Image } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError, resolveImageUrl } from "../../src/api";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { downloadOrdersCsv } from "../../src/exportOrdersCsv";
+import { notify } from "../../src/notify";
 
 type AdminOrder = {
   id: string;
@@ -64,7 +65,7 @@ export default function AdminOrders() {
   // the same schema so admin + vendor stay in sync.
   const onExport = async () => {
     if (items.length === 0) {
-      Alert.alert("Nothing to export", "The current filter has no orders.");
+      notify("Nothing to export", "The current filter has no orders.");
       return;
     }
     setExporting(true);
@@ -74,7 +75,7 @@ export default function AdminOrders() {
         scope: "admin",
       });
     } catch (e) {
-      Alert.alert("Export failed", formatApiError(e));
+      notify("Export failed", formatApiError(e));
     } finally { setExporting(false); }
   };
 

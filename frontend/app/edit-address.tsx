@@ -4,8 +4,15 @@
 // service area matching.
 import { useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView,
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
+  View,
+  Text,
+  StyleSheet,
+  TextInput,
+  TouchableOpacity,
+  ScrollView,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -13,6 +20,7 @@ import { useRouter } from "expo-router";
 import { api, formatApiError } from "../src/api";
 import { useAuth } from "../src/auth";
 import { colors, radii, spacing } from "../src/theme";
+import { notify } from "../src/notify";
 
 export default function EditAddress() {
   const router = useRouter();
@@ -33,7 +41,7 @@ export default function EditAddress() {
 
   const onSave = async () => {
     if (pincode && !/^\d{4,10}$/.test(pincode.trim())) {
-      return Alert.alert("Heads up", "Pincode must be numeric (4-10 digits).");
+      return notify("Heads up", "Pincode must be numeric (4-10 digits).");
     }
     setSaving(true);
     try {
@@ -44,11 +52,11 @@ export default function EditAddress() {
         pincode: pincode.trim(),
       });
       try { await refresh(); } catch {}
-      Alert.alert("Saved", "Your address has been updated.", [
+      notify("Saved", "Your address has been updated.", [
         { text: "OK", onPress: () => router.back() },
       ]);
     } catch (e) {
-      Alert.alert("Could not save", formatApiError(e));
+      notify("Could not save", formatApiError(e));
     } finally {
       setSaving(false);
     }

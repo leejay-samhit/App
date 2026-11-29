@@ -2,8 +2,17 @@
 // Admin via Razorpay, and the Excel export.
 import React, { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator,
-  TouchableOpacity, Alert, Modal, TextInput, Platform, Linking,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  RefreshControl,
+  ActivityIndicator,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  Platform,
+  Linking,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -16,6 +25,7 @@ import { colors, spacing, radii, formatINR } from "../../src/theme";
 import { DPHeader, DPTabBar, DPMoneyCard, DPEmpty } from "../../src/delivery-ui";
 import { useTabSwipe } from "../../src/use-swipe-pager";
 import { openRazorpayCheckout, buildRazorpayHtml, RazorpayResult } from "../../src/razorpay";
+import { notify } from "../../src/notify";
 
 export default function DeliveryNetWorth() {
   const { user } = useAuth();
@@ -116,7 +126,7 @@ export default function DeliveryNetWorth() {
       setPayOpen(false);
       setPayAmount("");
       await load();
-      Alert.alert(
+      notify(
         "Cash paid in",
         `${formatINR(Number(done.amount))} received. ${done.orders_cleared} cash order(s) cleared.`,
       );
@@ -138,7 +148,7 @@ export default function DeliveryNetWorth() {
       setWalletOpen(false);
       setWalletAmount("");
       await load();
-      Alert.alert(
+      notify(
         "Settled from wallet",
         `${formatINR(Number(data.amount))} cleared. ${data.orders_cleared} cash order(s) closed.`,
       );
@@ -151,7 +161,7 @@ export default function DeliveryNetWorth() {
     const base = process.env.EXPO_PUBLIC_BACKEND_URL || "";
     const url = `${base}/api/delivery-partner/me/export.xlsx`;
     try { await Linking.openURL(url); }
-    catch { Alert.alert("Could not open", "Try again from a browser."); }
+    catch { notify("Could not open", "Try again from a browser."); }
   };
 
   if (loading) {

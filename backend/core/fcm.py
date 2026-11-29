@@ -73,7 +73,11 @@ class FCMClient:
                 "notification": {"title": title[:200], "body": body[:1000]},
                 "data": {k: str(v) for k, v in data.items() if v is not None},
                 "android": {"priority": "HIGH",
-                            "notification": {"channel_id": channel_id, "sound": sound}},
+                            # Small status-bar icon = the white Slangcart mark the expo-notifications
+                            # plugin bakes into the APK as @drawable/notification_icon; without it
+                            # Android masks the full-colour launcher icon into a blank square.
+                            "notification": {"channel_id": channel_id, "sound": sound,
+                                             "icon": "notification_icon", "color": "#143D2E"}},
             },
         }
         url = f"https://fcm.googleapis.com/v1/projects/{self.project_id}/messages:send"

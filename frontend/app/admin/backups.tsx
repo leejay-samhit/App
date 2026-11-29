@@ -1,7 +1,16 @@
 import { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl, TouchableOpacity,
-  Modal, TextInput, Alert, KeyboardAvoidingView, Platform,
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  ActivityIndicator,
+  RefreshControl,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -11,6 +20,7 @@ import { useAuth } from "../../src/auth";
 import { AppBackupPanel } from "../../src/app-backup-panel";
 import { colors, radii, spacing } from "../../src/theme";
 import { useTabSwipe } from "../../src/use-swipe-pager";
+import { notify } from "../../src/notify";
 
 type Backup = {
   id: string;
@@ -56,7 +66,7 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
       setItems(data.backups);
       setMeta({ interval_seconds: data.interval_seconds, retention: data.retention, auto_retention: data.auto_retention });
     } catch (e) {
-      Alert.alert("Error", formatApiError(e));
+      notify("Error", formatApiError(e));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -72,9 +82,9 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
       setManualOpen(false);
       setNote("");
       await load();
-      Alert.alert("Snapshot taken", "Database state has been captured successfully.");
+      notify("Snapshot taken", "Database state has been captured successfully.");
     } catch (e) {
-      Alert.alert("Snapshot failed", formatApiError(e));
+      notify("Snapshot failed", formatApiError(e));
     } finally { setBusy(null); }
   };
 
@@ -82,7 +92,7 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
   // admin user-deletion used to take a full-database copy first. That is gone;
   // this reclaims the space those copies still occupy.
   const onFreeStorage = async () => {
-    if (!isPin(freePin)) { Alert.alert("Danger PIN required", "Enter your 6-digit Danger PIN."); return; }
+    if (!isPin(freePin)) { notify("Danger PIN required", "Enter your 6-digit Danger PIN."); return; }
     setBusy("free");
     try {
       const { data } = await api.post<{ snapshots_removed: number; backup_files_removed: number }>(
@@ -90,18 +100,18 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
       );
       setFreeOpen(false); setFreePin("");
       await load();
-      Alert.alert(
+      notify(
         "Backup storage freed",
         `Removed ${data.snapshots_removed} old snapshot(s) and ${data.backup_files_removed} prepared backup file(s). ` +
           "Your users, orders, wallets and photos were not touched. Download a fresh backup now.",
       );
     } catch (e) {
-      Alert.alert("Could not free storage", formatApiError(e));
+      notify("Could not free storage", formatApiError(e));
     } finally { setBusy(null); }
   };
 
   const onPurgeOld = async () => {
-    Alert.alert(
+    notify(
       "Clean up old snapshots?",
       "The 10 newest snapshots are kept. Everything older is removed along with its stored data.",
       [
@@ -116,7 +126,7 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
                 "/admin/backups/purge-old?keep=10", {},
               );
               await load();
-              Alert.alert(
+              notify(
                 "Clean-up started",
                 data.already_running
                   ? "A clean-up is already running — space is being freed in the background."
@@ -124,7 +134,7 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
                     "Their stored data is freed in the background; the app stays usable.",
               );
             } catch (e) {
-              Alert.alert("Clean-up failed", formatApiError(e));
+              notify("Clean-up failed", formatApiError(e));
             } finally { setBusy(null); }
           },
         },
@@ -135,7 +145,7 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
   const onRestore = async () => {
     if (!restoreFor) return;
     if (!isPin(restorePin)) {
-      Alert.alert("Invalid PIN", "Enter your 6-digit Danger PIN to confirm.");
+      notify("Invalid PIN", "Enter your 6-digit Danger PIN to confirm.");
       return;
     }
     setBusy(restoreFor.id);
@@ -161,25 +171,25 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
       setRestorePin("");
       await load();
       if (!job || job.status !== "done") {
-        Alert.alert("Restore failed", job?.error || "The restore did not finish. Please try again.");
+        notify("Restore failed", job?.error || "The restore did not finish. Please try again.");
         return;
       }
       const restoredLines = Object.entries((job.restored || {}) as Record<string, number>)
         .slice(0, 12).map(([k, v]) => `• ${k}: ${v}`).join("\n");
       const failed = Object.entries((job.failed || {}) as Record<string, string>);
-      Alert.alert(
+      notify(
         failed.length ? "Restore finished with warnings" : "Restore complete",
         `Restored ${Object.keys(job.restored || {}).length} tables` +
         (failed.length ? `, ${failed.length} failed:\n${failed.slice(0, 5).map(([k, v]) => `⚠️ ${k}: ${v}`).join("\n")}` : "") +
         `\n\n${restoredLines}\n\nYou may need to refresh other screens.`,
       );
     } catch (e) {
-      Alert.alert("Restore failed", formatApiError(e));
+      notify("Restore failed", formatApiError(e));
     } finally { setBusy(null); }
   };
 
   const onDelete = (b: Backup) => {
-    Alert.alert(
+    notify(
       "Delete snapshot?",
       `Permanently delete this ${b.kind} snapshot from ${new Date(b.created_at).toLocaleString()}?`,
       [
@@ -193,7 +203,7 @@ const swipe = useTabSwipe(["file", "snapshots"] as const, tab, setTab);
               await api.delete(`/admin/backups/${b.id}`);
               await load();
             } catch (e) {
-              Alert.alert("Delete failed", formatApiError(e));
+              notify("Delete failed", formatApiError(e));
             } finally { setBusy(null); }
           },
         },

@@ -11,8 +11,16 @@
  */
 import React, { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
-  ActivityIndicator, Alert, RefreshControl, Image, Linking,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  ActivityIndicator,
+  RefreshControl,
+  Image,
+  Linking,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
@@ -76,7 +84,7 @@ export default function AdminRechargeOptions() {
   };
 
   const remove = (o: Option) => {
-    Alert.alert(
+    notify(
       `Remove “${o.name}”?`,
       "Customers will stop seeing it immediately, and its Recharge sub-category is hidden from the vendor product form. If any product is still listed under it the removal is blocked.",
       [
@@ -120,7 +128,7 @@ export default function AdminRechargeOptions() {
   const pickLogo = async (o: Option) => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert(
+      notify(
         "Photo access needed",
         "Allow photo access to upload an operator logo.",
         perm.canAskAgain

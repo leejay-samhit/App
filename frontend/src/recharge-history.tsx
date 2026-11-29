@@ -3,10 +3,11 @@
 // Shared by the Recharge screen (latest few) and /recharge-history (all of
 // them) so the row, the money check and the repeat flow exist exactly once.
 import React from "react";
-import { View, Text, StyleSheet, TouchableOpacity, Image, ActivityIndicator, Alert } from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity, Image, ActivityIndicator } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { colors, radii, formatINR } from "./theme";
 import { useRechargePay, type RechargePayArgs } from "./recharge-pay";
+import { notify } from "./notify";
 
 export type RechargeRow = {
   id: string;
@@ -111,7 +112,7 @@ export function useRepeatRecharge(onDone?: () => void) {
     if (!args.productId) return;
     const price = Number(row.current_price ?? row.amount);
     if (row.price_changed) {
-      Alert.alert(
+      notify(
         "Price changed",
         `${row.plan_name} is now ${formatINR(price)} (you paid ${formatINR(row.amount)} last time). Continue?`,
         [
@@ -121,7 +122,7 @@ export function useRepeatRecharge(onDone?: () => void) {
       );
       return;
     }
-    Alert.alert(
+    notify(
       "Repeat this recharge?",
       `${formatINR(price)} · ${row.plan_name} for ${row.account}`,
       [

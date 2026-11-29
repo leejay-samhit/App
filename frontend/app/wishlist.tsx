@@ -3,8 +3,14 @@
 // Tapping a tile opens the product detail; the heart removes it from the list.
 import { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Image,
-  ActivityIndicator, RefreshControl, Alert,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Image,
+  ActivityIndicator,
+  RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -12,6 +18,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError, resolveImageUrl } from "../src/api";
 import { ProductImage } from "../src/product-image";
 import { colors, radii, spacing, formatINR } from "../src/theme";
+import { notify } from "../src/notify";
 
 type Product = {
   id: string; name: string; price: number;
@@ -31,7 +38,7 @@ export default function WishlistScreen() {
       const r = await api.get<{ items: Product[]; count: number }>("/me/wishlist");
       setItems(r.data?.items || []);
     } catch (e) {
-      Alert.alert("Couldn't load wishlist", formatApiError(e));
+      notify("Couldn't load wishlist", formatApiError(e));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -48,7 +55,7 @@ export default function WishlistScreen() {
       await api.post(`/products/${p.id}/save`);
       setItems((prev) => prev.filter((x) => x.id !== p.id));
     } catch (e) {
-      Alert.alert("Couldn't remove", formatApiError(e));
+      notify("Couldn't remove", formatApiError(e));
     } finally {
       setRemoving(null);
     }

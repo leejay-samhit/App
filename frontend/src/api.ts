@@ -332,29 +332,66 @@ export const setSessionTokens = async (
 export const getAuthToken = async () => tokenGet(ACCESS_KEY);
 export const getRefreshToken = async () => tokenGet(REFRESH_KEY);
 
+// Nov 2026 — one place that turns a failed request into a sentence a customer
+// understands. A server `detail` written for people is shown as-is; anything
+// technical (stack traces, database errors, file paths, raw codes) is replaced
+// by the message for its HTTP status. The status semantics are untouched.
+const TECHNICAL = /(traceback|exception|errmsg|E11000|pymongo|motor|mongodb|bson|objectid|keyerror|typeerror|valueerror|attributeerror|nonetype|\/app\/|\.py\b|line \d+|stack|internal server error|<html|sqlalchemy|httpx|errno|0x[0-9a-f]{6,}|field required|value_error|type_error)/i;
+const STATUS_MESSAGE: Record<number, string> = {
+  400: "Please check your information and try again.",
+  401: "Your session has expired. Please sign in again.",
+  403: "You don't have permission to perform this action.",
+  404: "The requested information could not be found.",
+  405: "This action isn't available. Please update the app and try again.",
+  408: "Connection timed out. Check your internet connection.",
+  409: "This information has changed. Please refresh and try again.",
+  413: "This file is too large. Please select a smaller file.",
+  415: "This file type isn't supported. Please choose a JPG, PNG or WebP image.",
+  422: "Some information is missing or incorrect.",
+  429: "Too many attempts. Please wait before trying again.",
+  500: "Something went wrong. Please try again shortly.",
+  502: "Service temporarily unavailable. Please try again shortly.",
+  503: "Service temporarily unavailable. Please try again shortly.",
+  504: "Service temporarily unavailable. Please try again shortly.",
+};
+
+export function friendlyStatusMessage(status?: number): string {
+  if (!status) return "Something went wrong. Please try again.";
+  return STATUS_MESSAGE[status] || (status >= 500 ? STATUS_MESSAGE[500] : STATUS_MESSAGE[400]);
+}
+
+const human = (s: string, status?: number) => {
+  const t = s.trim();
+  if (status === 401 && /token|jwt|signature|session_revoked|not authenticated|credentials were not/i.test(t)) return STATUS_MESSAGE[401];
+  return !t || TECHNICAL.test(t) || t.length > 400 ? friendlyStatusMessage(status) : t;
+};
+
 export const formatApiError = (e: any): string => {
-  // Dec 2026 — Friendly, informative messages when a request DOES
-  // finally fail after all retries.  The interceptor above hides ~99%
-  // of transient blips silently; anything reaching here is a real
-  // condition the user needs to know about.
-  if (e?.code === "ECONNABORTED") {
-    return "The request took too long. Please check your connection and try again.";
+  if (e?.code === "ECONNABORTED" || e?.code === "ETIMEDOUT") {
+    return "Connection timed out. Check your internet connection.";
   }
   if (!e?.response && (e?.message === "Network Error" || e?.code === "ERR_NETWORK")) {
-    return "Couldn't reach the server. We'll keep trying — check your internet if this persists.";
+    return "You're offline or the server can't be reached. Reconnect to continue.";
   }
-  const detail = e?.response?.data?.detail;
-  if (!detail) return e?.message || "Something went wrong. Please try again.";
-  if (typeof detail === "string") return detail;
+  const status: number | undefined = e?.response?.status;
+  const body = e?.response?.data;
+  // Standard error envelope from the backend: { error: { code, message, request_id } }.
+  if (body?.error && typeof body.error.message === "string") return human(body.error.message, status);
+  const detail = body?.detail;
+  if (!detail) return e?.response ? friendlyStatusMessage(status) : (e?.message && !TECHNICAL.test(e.message) ? e.message : friendlyStatusMessage(status));
+  if (typeof detail === "string") {
+    if (status === 401 && /token|jwt|signature|session_revoked|not authenticated/i.test(detail)) return STATUS_MESSAGE[401];
+    return human(detail, status);
+  }
   // Structured errors (e.g. the SIM-binding chat gate) carry a plain-language
   // `message` alongside a machine code — show the sentence, not the JSON.
   if (detail && typeof detail === "object" && typeof (detail as any).message === "string") {
-    return (detail as any).message;
+    return human((detail as any).message, status);
   }
   if (Array.isArray(detail)) {
-    return detail
-      .map((d: any) => (typeof d?.msg === "string" ? d.msg : JSON.stringify(d)))
-      .join(" ");
+    // FastAPI validation errors: name the fields, never the raw schema text.
+    const fields = Array.from(new Set(detail.map((d: any) => (Array.isArray(d?.loc) ? d.loc[d.loc.length - 1] : null)).filter((x: any) => typeof x === "string")));
+    return fields.length ? `Some information is missing or incorrect: ${fields.slice(0, 4).join(", ").replace(/_/g, " ")}.` : STATUS_MESSAGE[422];
   }
-  return JSON.stringify(detail);
+  return friendlyStatusMessage(status);
 };

@@ -19,7 +19,10 @@ import { Feather } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuth } from "./auth";
 import { colors, radii } from "./theme";
-import { notify } from "./notify";
+import { popup } from "./popup";
+
+export const FINGERPRINT_ON_TITLE = "Fingerprint Login Enabled";
+export const FINGERPRINT_ON_MESSAGE = "Next time, simply use your fingerprint to sign in to Slangcart.";
 
 const ASKED_KEY = (uid: string) => `biometric_asked_v1:${uid}`;
 
@@ -49,9 +52,10 @@ export function BiometricEnrollPrompt() {
       await enableBiometric();
       await remember();
       setOpen(false);
-      notify("Fingerprint login is on", "Next time, just touch the sensor to sign in.");
+      // Shown only after the device confirmed the fingerprint AND the key was saved.
+      popup.success(FINGERPRINT_ON_MESSAGE, FINGERPRINT_ON_TITLE);
     } catch (e: any) {
-      notify("Couldn't turn it on", e?.message || "Please try again from Profile.");
+      popup.error(e?.message || "Please try again from Profile.", "Fingerprint login was not turned on");
     } finally {
       setBusy(false);
     }

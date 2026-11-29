@@ -13,7 +13,6 @@ import {
   TextInput,
   TouchableOpacity,
   ActivityIndicator,
-  Alert,
   ScrollView,
   KeyboardAvoidingView,
   Platform,
@@ -25,6 +24,7 @@ import { api, formatApiError } from "../src/api";
 import { useAuth } from "../src/auth";
 import { colors, radii, spacing } from "../src/theme";
 import { SmsVerifyCard, fetchVerificationMethods } from "../src/sms-verify-card";
+import { notify } from "../src/notify";
 
 export default function ChangeMobileScreen() {
   const router = useRouter();
@@ -75,7 +75,7 @@ export default function ChangeMobileScreen() {
     try {
       await api.post("/me/mobile/change/verify", { mobile, otp: otp.trim() });
       await refresh?.();
-      Alert.alert("Number updated", `Your mobile number is now ${mobile}.`, [
+      notify("Number updated", `Your mobile number is now ${mobile}.`, [
         { text: "Done", onPress: () => router.back() },
       ]);
     } catch (e) {
@@ -168,7 +168,7 @@ export default function ChangeMobileScreen() {
                   mobile={mobile}
                   onVerified={async () => {
                     await refresh?.();
-                    Alert.alert("Number updated", "Your mobile number is verified.", [
+                    notify("Number updated", "Your mobile number is verified.", [
                       { text: "Done", onPress: () => router.back() },
                     ]);
                   }}

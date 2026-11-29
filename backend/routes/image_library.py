@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-import uuid
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -73,7 +72,10 @@ async def overview(_: Dict[str, Any] = Depends(ADMIN)):
         "unregistered_files": max(0, await db.product_image_files.estimated_document_count() - sum(by_status.values())),
         **(await _shared_counts()),
         "settings": await lib.get_settings(),
+        "registration": (await _reg().status())["current"],
+        "generated_at": time.time(),
     }
+    data["not_used_by_products"] = max(0, data["unique_images"] - data["images_in_use"])
     _OVERVIEW_CACHE.update(at=time.time(), data=data)
     return data
 
@@ -94,11 +96,13 @@ async def list_items(status: Optional[str] = None, q: Optional[str] = None,
     if q and q.strip():
         s = q.strip()[:120]
         ors: List[Dict[str, Any]] = [{"id": s}, {"key": {"$regex": "^" + re.escape(s)}}, {"first_source_url": s}]
+        if re.fullmatch(r"[0-9a-fA-F]{64}", s):
+            ors += [{"sha256": s.lower()}, {"original_sha256s": s.lower()}]
         asset = await db.image_assets.find_one({"source_url": s}, {"_id": 0, "ref": 1})
         if asset and asset.get("ref"):
             ors.append({"ref": asset["ref"]})
         refs = set()
-        async for p in db.products.find({"name": {"$regex": re.escape(s), "$options": "i"}},
+        async for p in db.products.find({"$or": [{"name": {"$regex": re.escape(s), "$options": "i"}}, {"id": s}, {"vendor_id": s}]},
                                         {"_id": 0, "image_url": 1, "images": 1}).limit(60):
             for r in [p.get("image_url"), *(p.get("images") or [])]:
                 if isinstance(r, str) and r.startswith("/api/img/"):
@@ -313,59 +317,93 @@ async def flags(_: Dict[str, Any] = Depends(ADMIN)):
     return {"items": rows}
 
 
-# ── Background backfill ─────────────────────────────────────────────
+# ── Registration of photos stored before the library (resumable) ────
 
-async def _backfill(job_id: str) -> None:
-    done = new = failed = 0
-    last = time.time()
-    try:
-        known = set(await db[lib.LIB].distinct("key"))
-        async for f in db.product_image_files.find({}, {"_id": 1, "content_type": 1}).batch_size(20):
-            k = f["_id"]
-            if k in known:
-                done += 1
-                continue
-            try:
-                full = await db.product_image_files.find_one({"_id": k}, {"data": 1, "content_type": 1})
-                if full and full.get("data"):
-                    await lib.register(k, bytes(full["data"]), full.get("content_type") or "image/jpeg",
-                                       origin="backfill", review=False)
-                    new += 1
-                else:
-                    failed += 1
-            except Exception:
-                failed += 1
-            done += 1
-            if time.time() - last > 1.5:
-                last = time.time()
-                row = await db.image_jobs.find_one({"id": job_id}, {"status": 1})
-                if row and row.get("status") == "cancelled":
-                    return
-                await db.image_jobs.update_one({"id": job_id}, {"$set": {"processed": done, "new": new, "failed": failed}})
-                await asyncio.sleep(0)
-        await db.image_jobs.update_one({"id": job_id}, {"$set": {
-            "status": "completed", "processed": done, "new": new, "failed": failed, "finished_at": time.time()}})
-    except Exception as e:  # noqa: BLE001
-        await db.image_jobs.update_one({"id": job_id}, {"$set": {"status": "failed", "error": str(e)[:300],
-                                                                  "processed": done, "new": new, "failed": failed}})
-    _OVERVIEW_CACHE["data"] = None
+def _reg():
+    from core import image_registration
+    return image_registration
 
 
 @router.post("/admin/image-library/jobs/backfill")
-async def start_backfill(admin: Dict[str, Any] = Depends(ADMIN)):
-    running = await db.image_jobs.find_one({"kind": "backfill", "status": "running", "updated_hint": {"$gt": time.time() - 600}})
-    if running:
-        raise HTTPException(409, "Already running")
-    job_id = str(uuid.uuid4())
-    await db.image_jobs.insert_one({"id": job_id, "kind": "backfill", "status": "running", "started_at": time.time(),
-                                    "updated_hint": time.time(), "by": admin["id"],
-                                    "total": await db.product_image_files.estimated_document_count(),
-                                    "processed": 0, "new": 0, "failed": 0})
-    asyncio.create_task(_backfill(job_id))
-    return {"job_id": job_id}
+async def start_backfill(payload: Dict[str, Any] = Body(default={}), admin: Dict[str, Any] = Depends(ADMIN)):
+    mode = (payload or {}).get("mode") or "resume"
+    if mode not in ("resume", "new", "retry_failed"):
+        raise HTTPException(400, "mode must be resume, new or retry_failed")
+    try:
+        job = await _reg().start(admin["id"], mode)
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    await lib.audit("-", f"registration_{mode}", admin, job_id=job["id"])
+    return {"job_id": job["id"], "job": job}
+
+
+@router.post("/admin/image-library/jobs/{job_id}/pause")
+async def pause_backfill(job_id: str, admin: Dict[str, Any] = Depends(ADMIN)):
+    if not await db[_reg().JOBS].find_one({"id": job_id, "kind": _reg().KIND}, {"_id": 1}):
+        raise HTTPException(404, "No such registration job")
+    await _reg().pause(job_id)
+    await lib.audit("-", "registration_paused", admin, job_id=job_id)
+    return {"ok": True}
+
+
+@router.get("/admin/image-library/registration")
+async def registration_status(_: Dict[str, Any] = Depends(ADMIN)):
+    return await _reg().status()
+
+
+@router.get("/admin/image-library/registration/failures")
+async def registration_failures(_: Dict[str, Any] = Depends(ADMIN)):
+    rows = await db[_reg().FAILS].find({}).sort("at", -1).limit(100).to_list(100)
+    return {"items": [{"key": r["_id"], **{k: v for k, v in r.items() if k != "_id"}} for r in rows]}
 
 
 @router.get("/admin/image-library/jobs")
 async def jobs(_: Dict[str, Any] = Depends(ADMIN)):
-    rows = await db.image_jobs.find({}, {"_id": 0}).sort("started_at", -1).limit(10).to_list(10)
-    return {"jobs": rows}
+    st = await _reg().status()
+    return {"jobs": st["history"]}
+
+
+# ── Storage management (read-only reports) ─────────────────────────
+
+ORPHAN_GRACE_DAYS = 7
+
+
+@router.get("/admin/image-library/storage")
+async def storage_report(_: Dict[str, Any] = Depends(ADMIN)):
+    from routes.backup import safe_size
+    inv = {}
+    for c in ("product_image_files", "image_originals", "image_library", "image_assets", "image_audit"):
+        inv[c] = {"records": await db[c].estimated_document_count(), "bytes": await safe_size(c)}
+    backups = await db.backup_file_jobs.find({"scope": "photos"}, {"_id": 0, "id": 1, "status": 1, "created_at": 1,
+                                                                    "docs_written": 1, "bytes_written": 1}) \
+        .sort("created_at", -1).limit(20).to_list(20)
+    dup = await db[lib.LIB].aggregate([
+        {"$match": {"sha256": {"$type": "string"}}},
+        {"$group": {"_id": "$sha256", "n": {"$sum": 1}, "ids": {"$push": "$id"}}},
+        {"$match": {"n": {"$gt": 1}}}, {"$limit": 20}], allowDiskUse=True).to_list(20)
+    # Orphan preview — read-only. Candidates must be created by the library,
+    # older than the grace period, unused by every product and every config link.
+    cutoff = time.time() - ORPHAN_GRACE_DAYS * 86400
+    orphans, scanned = [], 0
+    async for r in db[lib.LIB].find({"library_created": True, "created_at": {"$lt": cutoff}, "status": {"$ne": "rejected"}},
+                                    {"_id": 0, "id": 1, "ref": 1, "stored_bytes": 1, "created_at": 1}).limit(500):
+        scanned += 1
+        if await db.products.find_one(lib.ref_query(r["ref"]), {"_id": 1}):
+            continue
+        if await lib.referenced_elsewhere(r["ref"]):
+            continue
+        orphans.append(r)
+        if len(orphans) >= 50:
+            break
+    shared = await _shared_counts()
+    deletions = await db[lib.AUDIT].find({"event": "rejected", "details.file_deleted": True}, {"_id": 0}) \
+        .sort("at", -1).limit(30).to_list(30)
+    return {
+        "inventory": inv, "photo_backups": backups,
+        "duplicate_groups": [{"sha256": d["_id"], "count": d["n"], "image_ids": d["ids"][:10]} for d in dup],
+        "orphans": {"grace_days": ORPHAN_GRACE_DAYS, "scanned": scanned, "items": orphans,
+                    "note": "Preview only. Legacy photos (stored before the library) are never listed — ownership is uncertain."},
+        "shared": shared, "deletion_history": deletions, "generated_at": time.time(),
+    }

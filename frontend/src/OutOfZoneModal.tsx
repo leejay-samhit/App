@@ -1,6 +1,6 @@
 // Out-of-delivery-zone modal — Nov 2026
 //
-// Replaces the plain Alert.alert() that customers saw when a checkout
+// Replaces the plain notify() that customers saw when a checkout
 // order got rejected by the backend's delivery-zone guard.  Presents:
 //   • The list of ineligible products (with the vendor's pincode context)
 //   • A big "Change delivery address" CTA (takes the user back to fill)
@@ -11,6 +11,7 @@ import React from "react";
 import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { colors, radii, spacing } from "./theme";
+import { notify } from "./notify";
 
 type Props = {
   visible: boolean;

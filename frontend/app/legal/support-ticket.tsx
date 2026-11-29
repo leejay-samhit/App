@@ -6,14 +6,22 @@
 
 import { useState, useMemo } from "react";
 import {
-  View, Text, ScrollView, StyleSheet, TextInput, TouchableOpacity,
-  KeyboardAvoidingView, Platform, ActivityIndicator, Alert,
+  View,
+  Text,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 const CATEGORIES: { key: string; label: string; icon: any }[] = [
   { key: "payment",    label: "Payment / UTR Issue",   icon: "credit-card" },
@@ -74,7 +82,7 @@ export default function PublicSupportTicket() {
       );
       setSent({ id: data.ticket_id });
     } catch (e) {
-      Alert.alert("Couldn't submit ticket", formatApiError(e));
+      notify("Couldn't submit ticket", formatApiError(e));
     } finally {
       setSubmitting(false);
     }

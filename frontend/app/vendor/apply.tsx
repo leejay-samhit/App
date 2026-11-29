@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, RefreshControl } from "react-native";
+import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, KeyboardAvoidingView, Platform, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -13,6 +13,7 @@ import {
   VENDOR_TERMS_FALLBACK, OnboardingTermsBlock,
 } from "../../src/onboardingTerms";
 import { useSecureScreen } from "../../src/use-secure-screen";
+import { notify } from "../../src/notify";
 
 type VendorStatus = {
   is_vendor: boolean;
@@ -81,18 +82,18 @@ export default function VendorApplyScreen() {
       // auto-redirected them to /vendor/dashboard which hid the whole
       // approval-gated edit flow the user relies on to update delivery
       // radius or extra pincodes.
-    } catch (e) { Alert.alert("Error", formatApiError(e)); }
+    } catch (e) { notify("Error", formatApiError(e)); }
     finally { setLoading(false); setRefreshing(false); }
   }, []);
 
   useFocusEffect(useCallback(() => { setLoading(true); load(); }, [load]));
 
   const onSubmit = async () => {
-    if (shopName.trim().length < 3) { Alert.alert("Shop name is too short"); return; }
+    if (shopName.trim().length < 3) { notify("Shop name is too short"); return; }
     // T&C gate — mirror of the web `canSubmit` check (first-time apply only).
     if (!acceptedTerms) {
       setTermsError("Please read and accept the Vendor T&C above to continue.");
-      Alert.alert("Terms not accepted", "Scroll to the bottom of the Vendor Declaration and tick 'I Agree' before applying.");
+      notify("Terms not accepted", "Scroll to the bottom of the Vendor Declaration and tick 'I Agree' before applying.");
       return;
     }
     setTermsError(null);
@@ -108,7 +109,7 @@ export default function VendorApplyScreen() {
         return "none";
       })();
       if (mode === "none" && deliveryPincodes.length === 0) {
-        Alert.alert(
+        notify(
           "Delivery zone required",
           "Pick a km radius, enable 'Cover entire pincode', or add at least one pincode you deliver to.",
         );
@@ -141,9 +142,9 @@ export default function VendorApplyScreen() {
         // the application row so we can prove consent if a vendor disputes.
         accepted_terms: buildAcceptedTerms(termsBlock),
       });
-      Alert.alert("Application submitted", "We'll notify you once an admin reviews it.");
+      notify("Application submitted", "We'll notify you once an admin reviews it.");
       await load();
-    } catch (e) { Alert.alert("Couldn't apply", formatApiError(e)); }
+    } catch (e) { notify("Couldn't apply", formatApiError(e)); }
     finally { setSubmitting(false); }
   };
 
@@ -330,7 +331,7 @@ export default function VendorApplyScreen() {
                       <TouchableOpacity
                         onPress={() => {
                           const v = pincodeDraft.trim();
-                          if (v.length !== 6) { Alert.alert("Pincode must be 6 digits"); return; }
+                          if (v.length !== 6) { notify("Pincode must be 6 digits"); return; }
                           if (deliveryPincodes.includes(v)) { setPincodeDraft(""); return; }
                           setDeliveryPincodes((prev) => [...prev, v]);
                           setPincodeDraft("");

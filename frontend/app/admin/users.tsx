@@ -26,6 +26,7 @@ import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { formatActiveAgo } from "../../src/location";
 import { downloadText } from "../../src/download";
 import { SourceTabs } from "../../src/source-tabs";
+import { notify } from "../../src/notify";
 
 // Per-source badge styling for the roster rows + category tabs.
 const SOURCE_META: Record<string, { short: string; icon: any; color: string }> = {
@@ -184,13 +185,13 @@ export default function AdminUsers() {
       });
       if (out.ok) {
         const lines = Math.max(0, csv.trim().split("\n").length - 1);
-        Alert.alert(
+        notify(
           "Download ready",
           `${lines} user${lines === 1 ? "" : "s"} exported.${out.method === "browser" ? "\n\nCheck your browser's Downloads folder." : ""}`,
         );
       }
     } catch {
-      Alert.alert("Download failed", "Please try again.");
+      notify("Download failed", "Please try again.");
     } finally {
       setExporting(false);
     }
@@ -403,7 +404,7 @@ function NewUserModal({ visible, onClose, onCreated }: { visible: boolean; onClo
 
   const onSubmit = async () => {
     if (!name.trim() || !email.trim() || password.length < 6) {
-      Alert.alert("Missing fields", "Name, email, and a 6+ char password are required.");
+      notify("Missing fields", "Name, email, and a 6+ char password are required.");
       return;
     }
     setSaving(true);
@@ -416,14 +417,14 @@ function NewUserModal({ visible, onClose, onCreated }: { visible: boolean; onClo
         referral_code: sponsor.trim().toUpperCase() || undefined,
         mark_paid_offline: false,
       });
-      Alert.alert(
+      notify(
         "User created",
         "Account created. They can sign in and shop straight away — joining Slangcart is free.",
       );
       reset();
       onCreated();
     } catch (e) {
-      Alert.alert("Create failed", formatApiError(e));
+      notify("Create failed", formatApiError(e));
     } finally { setSaving(false); }
   };
 
@@ -633,7 +634,7 @@ function UserEditModal({ user, currentAdminId, onClose, onSaved, onRequestDelete
       });
       setReferralEnabled(!!data.referral_enabled);
       const cb = data?.clawback;
-      Alert.alert(
+      notify(
         pendingReferral ? "Referral payments ON" : "Referral payments OFF",
         pendingReferral
           ? (data.commissions_triggered
@@ -915,7 +916,7 @@ function UserEditModal({ user, currentAdminId, onClose, onSaved, onRequestDelete
                       reason: realignReason.trim(),
                     });
                     setRealignCode(""); setRealignReason("");
-                    Alert.alert("Realigned", "User placement updated successfully.");
+                    notify("Realigned", "User placement updated successfully.");
                     onSaved();
                   } catch (e) { setMsg(formatApiError(e)); setBusy(null); }
                 }}
@@ -941,7 +942,7 @@ function UserEditModal({ user, currentAdminId, onClose, onSaved, onRequestDelete
                   setBusy("block");
                   try {
                     if (user.role === "admin" && (user as any).is_blocked !== true) {
-                      Alert.alert("Cannot block admin", "Demote to user first.");
+                      notify("Cannot block admin", "Demote to user first.");
                       setBusy(null); return;
                     }
                     if ((user as any).is_blocked) {
@@ -1227,11 +1228,7 @@ function DeleteConfirmModal({ user, onClose, onDeleted }: { user: AdminUser | nu
       const snapId = data.snapshot_id ? String(data.snapshot_id).slice(0, 8) : null;
       reset();
       const msg = `User deleted${total ? ` · ${total} related records cleaned up` : ""}.${snapId ? `\n\nAuto-backup taken (#${snapId}). Restore from Admin → Data Backups if needed.` : ""}`;
-      if (Platform.OS === "web") {
-        (typeof window !== "undefined" ? window.alert : Alert.alert)(msg);
-      } else {
-        Alert.alert("User deleted", msg);
-      }
+      notify("User deleted", msg);
       await onDeleted();
     } catch (e) {
       setErr(formatApiError(e));

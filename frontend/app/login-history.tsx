@@ -5,14 +5,20 @@
 // every device except this one. New devices also raise a bell/push alert.
 import { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, RefreshControl, Alert,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../src/api";
 import { colors, radii, spacing } from "../src/theme";
+import { notify } from "../src/notify";
 
 type Entry = {
   id: string;
@@ -48,7 +54,7 @@ export default function LoginHistoryScreen() {
       const { data } = await api.get<{ items: Entry[] }>("/users/me/login-history");
       setItems(data?.items || []);
     } catch (e) {
-      Alert.alert("Couldn't load login activity", formatApiError(e));
+      notify("Couldn't load login activity", formatApiError(e));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -63,7 +69,7 @@ export default function LoginHistoryScreen() {
       await api.post(`/users/me/login-history/${e.id}/revoke`);
       await load();
     } catch (err) {
-      Alert.alert("Couldn't sign that device out", formatApiError(err));
+      notify("Couldn't sign that device out", formatApiError(err));
     } finally {
       setBusy(null);
     }
@@ -74,12 +80,12 @@ export default function LoginHistoryScreen() {
     try {
       const { data } = await api.post<{ signed_out: number }>("/users/me/login-history/revoke-others");
       await load();
-      Alert.alert(
+      notify(
         "Done",
         data?.signed_out ? `Signed out ${data.signed_out} other device(s).` : "No other devices were signed in.",
       );
     } catch (err) {
-      Alert.alert("Couldn't sign other devices out", formatApiError(err));
+      notify("Couldn't sign other devices out", formatApiError(err));
     } finally {
       setBusy(null);
     }

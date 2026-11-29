@@ -13,9 +13,10 @@
  * screens now call it, so the two maps can't disagree again.
  */
 import * as Location from "expo-location";
-import { Alert, Linking, Platform } from "react-native";
+import { Linking, Platform } from "react-native";
 
 import { api } from "./api";
+import { notify } from "./notify";
 
 export type CapturedPlace = {
   lat: number;
@@ -41,7 +42,7 @@ export async function ensureLocationPermission(): Promise<boolean> {
   const current = await Location.getForegroundPermissionsAsync();
   if (current.status === "granted") return true;
   if (!current.canAskAgain) {
-    Alert.alert(
+    notify(
       "Location is blocked",
       "Turn on location for Slangcart in Settings so we can find shops that deliver to you.",
       [{ text: "Not now" }, { text: "Open Settings", onPress: () => Linking.openSettings() }],
@@ -51,7 +52,7 @@ export async function ensureLocationPermission(): Promise<boolean> {
   const asked = await Location.requestForegroundPermissionsAsync();
   if (asked.status === "granted") return true;
   if (!asked.canAskAgain) {
-    Alert.alert(
+    notify(
       "Location is blocked",
       "Turn on location for Slangcart in Settings so we can find shops that deliver to you.",
       [{ text: "Not now" }, { text: "Open Settings", onPress: () => Linking.openSettings() }],

@@ -4,14 +4,24 @@
 // expensive; arrows give the same outcome with cleaner accessibility).
 import { useCallback, useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView,
-  ActivityIndicator, Alert, Modal, KeyboardAvoidingView, Platform, Switch,
+  View,
+  Text,
+  StyleSheet,
+  TextInput,
+  TouchableOpacity,
+  ScrollView,
+  ActivityIndicator,
+  Modal,
+  KeyboardAvoidingView,
+  Platform,
+  Switch,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { api, formatApiError } from "../../../src/api";
 import { colors, radii, spacing } from "../../../src/theme";
+import { notify } from "../../../src/notify";
 
 type Sub = {
   id: string;
@@ -51,7 +61,7 @@ export default function AdminSubcategories() {
       const { data } = await api.get<{ items: Sub[] }>(`/admin/service-subcategories?parent_id=${parentId}`);
       setItems(data.items || []);
     } catch (e) {
-      Alert.alert("Failed to load", formatApiError(e));
+      notify("Failed to load", formatApiError(e));
     } finally {
       setLoading(false);
     }
@@ -74,7 +84,7 @@ export default function AdminSubcategories() {
   };
 
   const save = async () => {
-    if (!name.trim()) return Alert.alert("Name required");
+    if (!name.trim()) return notify("Name required");
     setBusy(true);
     try {
       if (editing) {
@@ -89,14 +99,14 @@ export default function AdminSubcategories() {
       setOpen(false);
       await load();
     } catch (e) {
-      Alert.alert("Save failed", formatApiError(e));
+      notify("Save failed", formatApiError(e));
     } finally {
       setBusy(false);
     }
   };
 
   const remove = (s: Sub) => {
-    Alert.alert("Delete subcategory?", `\"${s.name}\" will be removed.`, [
+    notify("Delete subcategory?", `\"${s.name}\" will be removed.`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
@@ -106,7 +116,7 @@ export default function AdminSubcategories() {
             await api.delete(`/admin/service-subcategories/${s.id}`);
             await load();
           } catch (e) {
-            Alert.alert("Delete failed", formatApiError(e));
+            notify("Delete failed", formatApiError(e));
           }
         },
       },

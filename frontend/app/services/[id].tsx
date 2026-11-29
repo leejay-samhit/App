@@ -10,7 +10,6 @@ import {
   ActivityIndicator,
   TextInput,
   RefreshControl,
-  Alert,
   Modal,
   Image,
   KeyboardAvoidingView,
@@ -23,6 +22,7 @@ import { useLocalSearchParams, router } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { useAuth } from "../../src/auth";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type Review = {
   id: string;
@@ -80,7 +80,7 @@ export default function ProviderProfileScreen() {
       const { data } = await api.get(`/services/${id}/profile`);
       setP(data);
     } catch (e) {
-      Alert.alert("Failed to load", formatApiError(e));
+      notify("Failed to load", formatApiError(e));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -115,7 +115,7 @@ export default function ProviderProfileScreen() {
 
   const submitReview = async () => {
     if (!user) {
-      Alert.alert("Login required", "Please log in to leave a review.");
+      notify("Login required", "Please log in to leave a review.");
       return;
     }
     setSubmitting(true);
@@ -123,10 +123,10 @@ export default function ProviderProfileScreen() {
       await api.post(`/services/${id}/reviews`, { rating, comment: comment.trim() || null });
       setReviewOpen(false);
       setComment("");
-      Alert.alert("Thanks!", "Your review was posted.");
+      notify("Thanks!", "Your review was posted.");
       await load();
     } catch (e) {
-      Alert.alert("Failed", formatApiError(e));
+      notify("Failed", formatApiError(e));
     } finally {
       setSubmitting(false);
     }
@@ -134,13 +134,13 @@ export default function ProviderProfileScreen() {
 
   const handleReveal = async () => {
     if (!user) {
-      Alert.alert("Login required", "Please log in to get the provider's phone number.");
+      notify("Login required", "Please log in to get the provider's phone number.");
       return;
     }
     if (!p) return;
     // Already fetched earlier → just open the dialer.
     if (revealedPhone) {
-      Linking.openURL(`tel:${revealedPhone}`).catch(() => Alert.alert("Cannot open dialer"));
+      Linking.openURL(`tel:${revealedPhone}`).catch(() => notify("Cannot open dialer"));
       return;
     }
     // Nov-2026 — getting the number is FREE: no fee sheet, no T&C gate, no
@@ -157,7 +157,7 @@ export default function ProviderProfileScreen() {
         }, 300);
       }
     } catch (e) {
-      Alert.alert("Couldn't get the number", formatApiError(e));
+      notify("Couldn't get the number", formatApiError(e));
     } finally {
       setRevealing(false);
     }
@@ -171,7 +171,7 @@ export default function ProviderProfileScreen() {
       const r = await api.post<{ id: string }>("/chat/threads", { other_user_id: p.id });
       router.push(`/chat/${r.data.id}` as any);
     } catch (e) {
-      Alert.alert("Couldn't open chat", formatApiError(e));
+      notify("Couldn't open chat", formatApiError(e));
     } finally {
       setChatOpening(false);
     }
@@ -180,7 +180,7 @@ export default function ProviderProfileScreen() {
   /** Nov-2026 — chatting with a provider is free; open the thread directly. */
   const openChat = async () => {
     if (!user) {
-      Alert.alert("Login required", "Please log in to chat with this provider.");
+      notify("Login required", "Please log in to chat with this provider.");
       return;
     }
     openChatThread();

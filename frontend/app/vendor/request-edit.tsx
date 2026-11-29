@@ -5,8 +5,15 @@
 // their live profile.
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity,
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -15,6 +22,7 @@ import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { LocationPicker, LocationValue } from "../../src/LocationPicker";
 import { useSecureScreen } from "../../src/use-secure-screen";
+import { notify } from "../../src/notify";
 
 type MyStatus = { user?: any; application?: any };
 
@@ -124,7 +132,7 @@ export default function VendorRequestEdit() {
           setPendingReq(pending || null);
         } catch { /* ignore */ }
       } catch (e) {
-        Alert.alert("Failed to load", formatApiError(e));
+        notify("Failed to load", formatApiError(e));
       } finally {
         setLoading(false);
       }
@@ -134,7 +142,7 @@ export default function VendorRequestEdit() {
 
   const onSubmit = async () => {
     if (pendingReq) {
-      Alert.alert("Pending request", "You already have a pending edit request. Wait for admin review before submitting another.");
+      notify("Pending request", "You already have a pending edit request. Wait for admin review before submitting another.");
       return;
     }
     setSubmitting(true);
@@ -174,12 +182,12 @@ export default function VendorRequestEdit() {
         note: note.trim() || undefined,
       };
       await api.post("/vendor/edit-requests", body);
-      Alert.alert(
+      notify(
         "Edit request submitted",
         "Admin will review your changes. You'll see the update once approved.",
         [{ text: "OK", onPress: () => router.back() }],
       );
-    } catch (e) { Alert.alert("Couldn't submit", formatApiError(e)); }
+    } catch (e) { notify("Couldn't submit", formatApiError(e)); }
     finally { setSubmitting(false); }
   };
 

@@ -11,7 +11,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
-  Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -24,6 +23,7 @@ import { GradientCard } from "../../src/gradient-card";
 import { downloadInvoicePdf, fetchInvoiceHtml } from "../../src/invoices";
 import { useBackToInitialTab } from "../../src/use-double-tap-exit";
 import { useSecureScreen } from "../../src/use-secure-screen";
+import { notify } from "../../src/notify";
 
 type Withdrawal = {
   id: string;
@@ -77,7 +77,7 @@ export default function WalletScreen() {
       const html = await fetchInvoiceHtml(txDetail.transaction.id);
       setInvoiceHtml(html);
     } catch (e: any) {
-      Alert.alert("Could not load invoice", e?.message || "Try again");
+      notify("Could not load invoice", e?.message || "Try again");
     } finally {
       setInvoiceBusy(false);
     }
@@ -300,7 +300,7 @@ export default function WalletScreen() {
                 style={styles.transferBtnCompact}
                 onPress={() => {
                   if (!hasPayoutMethod) {
-                    Alert.alert(
+                    notify(
                       "Add UPI / Bank details",
                       "To settle your sales to a bank account, please add a UPI ID or bank account first.",
                       [
@@ -311,7 +311,7 @@ export default function WalletScreen() {
                     return;
                   }
                   if (shopWallet && !shopWallet.can_withdraw) {
-                    Alert.alert("Settlement not available yet", shopWallet.withdraw_blocked_reason);
+                    notify("Settlement not available yet", shopWallet.withdraw_blocked_reason);
                     return;
                   }
                   setShowModal(true);

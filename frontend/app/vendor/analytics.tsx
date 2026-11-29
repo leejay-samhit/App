@@ -1,13 +1,14 @@
 // Analytics screen — mirrors /vendor/analytics on the web.
 // KPI cards + top-sold / top-revenue / top-gst / least-sold + tiny daily bar chart.
 import React, { useCallback, useEffect, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Dimensions } from "react-native";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Dimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { Stack, useRouter } from "expo-router";
 import { colors, spacing, formatINR } from "../../src/theme";
 import { getAnalytics, getDashboard, PosAnalytics, PosDashboard } from "../../src/vendor-pos-client";
 import { formatApiError } from "../../src/api";
+import { notify } from "../../src/notify";
 
 const DAYS_OPTIONS = [7, 15, 30, 60, 90];
 
@@ -23,7 +24,7 @@ export default function VendorAnalytics() {
     try {
       const [a, d] = await Promise.all([getAnalytics(days), getDashboard()]);
       setData(a); setDash(d);
-    } catch (e) { Alert.alert("Load failed", formatApiError(e)); }
+    } catch (e) { notify("Load failed", formatApiError(e)); }
     finally { setLoading(false); }
   }, [days]);
 

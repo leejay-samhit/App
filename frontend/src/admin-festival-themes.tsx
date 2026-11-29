@@ -9,8 +9,14 @@
  */
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator, Alert, Image, Platform, StyleSheet, Text, TextInput,
-  TouchableOpacity, View,
+  ActivityIndicator,
+  Image,
+  Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Feather } from "@expo/vector-icons";
@@ -18,6 +24,7 @@ import Constants from "expo-constants";
 import { api, formatApiError } from "./api";
 import { useBrandingActions, type Branding } from "./branding";
 import { colors, radii, spacing } from "./theme";
+import { notify } from "./notify";
 
 type FestivalCard = {
   id: string;
@@ -86,7 +93,7 @@ export function FestivalThemesSection() {
       return;
     }
     if (Platform.OS === "web") { applyTheme(f); return; }
-    Alert.alert(
+    notify(
       `Apply the ${f.name} theme?`,
       "Every user's app will switch to this look. Nothing else changes — orders, wallets and accounts stay exactly as they are.",
       [{ text: "Cancel", style: "cancel" }, { text: "Apply", onPress: () => applyTheme(f) }],

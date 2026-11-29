@@ -5,8 +5,19 @@
 // admin preview and on the customer app.
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
-  Alert, RefreshControl, TextInput, Image, Modal, Switch, Pressable, AppState,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  RefreshControl,
+  TextInput,
+  Image,
+  Modal,
+  Switch,
+  Pressable,
+  AppState,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -22,6 +33,7 @@ import { LayoutBlock, LayoutItem, BlockType } from "../../src/shop-layout-render
 import { DraggableLayoutList } from "../../src/draggable-layout-list";
 import { HelpGuide, HelpButton, useFirstVisitGuide, GuideStep } from "../../src/help-guide";
 import { pickAndFitImage, IMAGE_SPECS, ImageTarget } from "../../src/image-fitter";
+import { notify } from "../../src/notify";
 
 // First-visit walkthrough for /admin/shop-layout. The shop-layout editor is
 // powerful so the guide is intentionally generous — 7 short steps.
@@ -242,7 +254,7 @@ export default function AdminShopLayoutScreen() {
       }
       setAnalytics(aRes.data?.blocks || {});
       setShopCats(cRes.data?.items || []);
-    } catch (e) { Alert.alert("Failed to load", formatApiError(e)); }
+    } catch (e) { notify("Failed to load", formatApiError(e)); }
     finally { setLoading(false); setRefreshing(false); }
   }, []);
 
@@ -324,14 +336,14 @@ export default function AdminShopLayoutScreen() {
     try {
       await api.delete(`/admin/shop-layout/${b.id}`);
       setItems((prev) => prev.filter((x) => x.id !== b.id));
-    } catch (e) { Alert.alert("Delete failed", formatApiError(e)); }
+    } catch (e) { notify("Delete failed", formatApiError(e)); }
   };
 
   const onToggleActive = async (b: Block) => {
     try {
       await api.patch(`/admin/shop-layout/${b.id}`, { active: !b.active });
       setItems((prev) => prev.map((x) => x.id === b.id ? { ...x, active: !b.active } : x));
-    } catch (e) { Alert.alert("Update failed", formatApiError(e)); }
+    } catch (e) { notify("Update failed", formatApiError(e)); }
   };
 
   const onMove = async (b: Block, dir: -1 | 1) => {
@@ -339,7 +351,7 @@ export default function AdminShopLayoutScreen() {
     try {
       await api.patch(`/admin/shop-layout/${b.id}`, { sort_order: newOrder });
       load();
-    } catch (e) { Alert.alert("Move failed", formatApiError(e)); }
+    } catch (e) { notify("Move failed", formatApiError(e)); }
   };
 
   const onMigratePromoBanners = async () => {
@@ -347,31 +359,31 @@ export default function AdminShopLayoutScreen() {
     setMigrating(true);
     try {
       const r = await api.post<any>("/admin/shop-layout/migrate-banners");
-      Alert.alert("Migration done", `${r.data?.migrated || 0} banners folded into a single banner_slider block.`);
+      notify("Migration done", `${r.data?.migrated || 0} banners folded into a single banner_slider block.`);
       await load();
-    } catch (e) { Alert.alert("Migration failed", formatApiError(e)); }
+    } catch (e) { notify("Migration failed", formatApiError(e)); }
     finally { setMigrating(false); }
   };
 
   const onSeedDefaultHome = async () => {
     if (seeding) return;
     if (scope !== "home") {
-      Alert.alert("Switch to Home scope", "Tap the 'Home' tab above first — default seed only applies to the Home scope.");
+      notify("Switch to Home scope", "Tap the 'Home' tab above first — default seed only applies to the Home scope.");
       return;
     }
     setSeeding(true);
     try {
       const r = await api.post<any>("/admin/shop-layout/seed-default-home");
       if (r.data?.skipped) {
-        Alert.alert("Home already has blocks", r.data?.message || "Delete existing Home blocks first.");
+        notify("Home already has blocks", r.data?.message || "Delete existing Home blocks first.");
       } else {
-        Alert.alert(
+        notify(
           "Default Home seeded",
           `${r.data?.inserted || 0} starter blocks added: announcement strip, banner slider, category circles, flash sale (24h), trending grid, and offer cards. Customize them now or leave as-is.`,
         );
         await load();
       }
-    } catch (e) { Alert.alert("Seed failed", formatApiError(e)); }
+    } catch (e) { notify("Seed failed", formatApiError(e)); }
     finally { setSeeding(false); }
   };
 
@@ -387,7 +399,7 @@ export default function AdminShopLayoutScreen() {
     }));
     try {
       await api.post("/admin/shop-layout/reorder", payload);
-    } catch (e) { Alert.alert("Reorder failed", formatApiError(e)); load(); }
+    } catch (e) { notify("Reorder failed", formatApiError(e)); load(); }
   };
 
   return (
@@ -574,7 +586,7 @@ export default function AdminShopLayoutScreen() {
                     try {
                       await api.patch(`/admin/shop-layout/${b.id}`, { size });
                       setItems((prev) => prev.map((x) => x.id === b.id ? { ...x, size } : x));
-                    } catch (e) { Alert.alert("Resize failed", formatApiError(e)); }
+                    } catch (e) { notify("Resize failed", formatApiError(e)); }
                   }}
                 />
               )}
@@ -932,7 +944,7 @@ function BlockFormModal({
       const mode: "cover" | "contain" = forceFit || imageFit;
       const dataUrl = await pickAndFitImage(IMAGE_SPECS[tgt] ? tgt : "banner_slider", mode);
       if (dataUrl) cb(dataUrl);
-    } catch (e) { Alert.alert("Image pick failed", formatApiError(e)); }
+    } catch (e) { notify("Image pick failed", formatApiError(e)); }
     finally { setPicking(false); }
   };
 
@@ -989,9 +1001,9 @@ function BlockFormModal({
   }, [visible, type, dataSource]);
 
   const onSave = async () => {
-    if (type === "background" && !imageDataUrl) { Alert.alert("Image required", "Banner blocks need an image."); return; }
-    if (type === "content_box" && !productId) { Alert.alert("Product required", "Pick a product for this content box."); return; }
-    if (usesItems && items.length === 0) { Alert.alert("Items required", "Add at least one slide/item."); return; }
+    if (type === "background" && !imageDataUrl) { notify("Image required", "Banner blocks need an image."); return; }
+    if (type === "content_box" && !productId) { notify("Product required", "Pick a product for this content box."); return; }
+    if (usesItems && items.length === 0) { notify("Items required", "Add at least one slide/item."); return; }
     setSaving(true);
     try {
       const payload: any = {
@@ -1029,7 +1041,7 @@ function BlockFormModal({
       if (block) await api.patch(`/admin/shop-layout/${block.id}`, payload);
       else await api.post("/admin/shop-layout", payload);
       onSaved();
-    } catch (e) { Alert.alert("Save failed", formatApiError(e)); }
+    } catch (e) { notify("Save failed", formatApiError(e)); }
     finally { setSaving(false); }
   };
 

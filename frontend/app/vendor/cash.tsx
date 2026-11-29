@@ -2,13 +2,14 @@
 // Shows today's cash breakdown by payment mode, opening balance,
 // expected close, and receipt count.
 import React, { useCallback, useEffect, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, RefreshControl } from "react-native";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { Stack, useRouter } from "expo-router";
 import { colors, spacing, formatINR } from "../../src/theme";
 import { getCashSummary, PosCashSummary, getStatement, PosStatementRow, localDateStr } from "../../src/vendor-pos-client";
 import { formatApiError } from "../../src/api";
+import { notify } from "../../src/notify";
 
 const MODE_LABEL: Record<string, string> = {
   cash: "Cash", upi: "UPI", debit: "Debit", credit: "Credit",
@@ -33,7 +34,7 @@ export default function VendorCash() {
         getStatement(today, today),
       ]);
       setData(c); setStmt(s.items); setRunning(s.running_balance);
-    } catch (e) { Alert.alert("Load failed", formatApiError(e)); }
+    } catch (e) { notify("Load failed", formatApiError(e)); }
     finally { setRefreshing(false); }
   }, []);
 

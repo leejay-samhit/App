@@ -1,7 +1,17 @@
 import { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator,
-  KeyboardAvoidingView, Platform, Image, Modal, ActionSheetIOS, Alert,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Image,
+  Modal,
+  ActionSheetIOS,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -10,6 +20,7 @@ import { api, formatApiError } from "../src/api";
 import { colors, radii, spacing } from "../src/theme";
 import { pickFromLibrary, takePhoto } from "../src/imagePick";
 import { useSecureScreen } from "../src/use-secure-screen";
+import { notify } from "../src/notify";
 
 type KYC = {
   status: "none" | "pending" | "approved" | "rejected";
@@ -89,7 +100,7 @@ export default function UserKYC() {
       const b64 = await fn();
       if (b64) setImages((p) => ({ ...p, [slot]: b64 }));
     } catch (e: any) {
-      Alert.alert("Error", e?.message || "Could not load image");
+      notify("Error", e?.message || "Could not load image");
     }
   };
 
@@ -117,7 +128,7 @@ export default function UserKYC() {
     if (!images.pan_image && !data?.has_pan_image) requiredMissing.push("PAN");
     if (!images.selfie && !data?.has_selfie) requiredMissing.push("Selfie");
     if (requiredMissing.length) {
-      Alert.alert("Add documents", `Please add: ${requiredMissing.join(", ")}.`);
+      notify("Add documents", `Please add: ${requiredMissing.join(", ")}.`);
       return;
     }
 

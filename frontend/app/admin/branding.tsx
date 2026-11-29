@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { View, Text, Image, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Alert, Switch, KeyboardAvoidingView, Platform } from "react-native";
+import { View, Text, Image, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Switch, KeyboardAvoidingView, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -7,6 +7,7 @@ import { api, formatApiError } from "../../src/api";
 import { useBranding, useBrandingActions, type Branding } from "../../src/branding";
 import { FestivalThemesSection } from "../../src/admin-festival-themes";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 const COLOR_FIELDS: { key: keyof Branding["colors"]; label: string }[] = [
   { key: "primary", label: "Primary" },
@@ -82,14 +83,14 @@ export default function AdminBranding() {
         home_banner_b64: draft.home_banner_b64 ?? "",
       });
       setBranding(data);
-      Alert.alert("Saved", "Branding updated. Users will see the new theme on next refresh.");
+      notify("Saved", "Branding updated. Users will see the new theme on next refresh.");
     } catch (e) {
-      Alert.alert("Save failed", formatApiError(e));
+      notify("Save failed", formatApiError(e));
     } finally { setSaving(false); }
   };
 
   const onReset = () => {
-    Alert.alert("Reset to defaults?", "All branding will revert to the original Slangcart theme.", [
+    notify("Reset to defaults?", "All branding will revert to the original Slangcart theme.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Reset", style: "destructive", onPress: async () => {
@@ -99,7 +100,7 @@ export default function AdminBranding() {
             setBranding(data);
             setDraft(data);
           } catch (e) {
-            Alert.alert("Reset failed", formatApiError(e));
+            notify("Reset failed", formatApiError(e));
           } finally { setSaving(false); }
         },
       },

@@ -1,14 +1,23 @@
 // Admin — Delivery Partners: approve applications and map shops to riders.
 import React, { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator,
-  TouchableOpacity, Alert, Modal, TextInput, Platform,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  RefreshControl,
+  ActivityIndicator,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { Stack, useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, spacing, radii, formatINR } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 export default function AdminDeliveryPartners() {
   const router = useRouter();
@@ -53,7 +62,7 @@ export default function AdminDeliveryPartners() {
       );
       await load();
     } catch (e) {
-      Alert.alert("Could not update", formatApiError(e));
+      notify("Could not update", formatApiError(e));
     } finally { setBusy(""); }
   };
 
@@ -77,7 +86,7 @@ export default function AdminDeliveryPartners() {
         (d?.all_pincodes || []).includes(p));
       setPinFilter(new Set(riderPins));
     } catch (e) {
-      Alert.alert("Could not load shops", formatApiError(e));
+      notify("Could not load shops", formatApiError(e));
       setMapFor(null);
     }
   };
@@ -93,7 +102,7 @@ export default function AdminDeliveryPartners() {
       setMapFor(null);
       await load();
     } catch (e) {
-      Alert.alert("Could not save", formatApiError(e));
+      notify("Could not save", formatApiError(e));
     } finally { setMapBusy(false); }
   };
 

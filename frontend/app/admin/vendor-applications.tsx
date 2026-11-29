@@ -1,10 +1,11 @@
 import { useCallback, useState } from "react";
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, RefreshControl, Modal, TextInput, ScrollView, KeyboardAvoidingView, Platform } from "react-native";
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, TextInput, ScrollView, KeyboardAvoidingView, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type Application = {
   id: string; user_id: string; user_email: string; user_name: string;
@@ -32,7 +33,7 @@ export default function AdminVendorApps() {
     try {
       const { data } = await api.get<{ items: Application[]; counts: any }>("/admin/vendor-applications", { params: { status } });
       setItems(data.items || []); setCounts(data.counts);
-    } catch (e) { Alert.alert("Couldn't load", formatApiError(e)); }
+    } catch (e) { notify("Couldn't load", formatApiError(e)); }
     finally { setLoading(false); setRefreshing(false); }
   }, [status]);
 
@@ -41,7 +42,7 @@ export default function AdminVendorApps() {
   const onApprove = async (a: Application) => {
     setBusyId(a.id);
     try { await api.post(`/admin/vendor-applications/${a.id}/approve`); await load(); }
-    catch (e) { Alert.alert("Couldn't approve", formatApiError(e)); }
+    catch (e) { notify("Couldn't approve", formatApiError(e)); }
     finally { setBusyId(null); }
   };
 
@@ -51,7 +52,7 @@ export default function AdminVendorApps() {
     try {
       await api.post(`/admin/vendor-applications/${rejectFor.id}/reject`, { reason: reason.trim() });
       setRejectFor(null); setReason(""); await load();
-    } catch (e) { Alert.alert("Couldn't reject", formatApiError(e)); }
+    } catch (e) { notify("Couldn't reject", formatApiError(e)); }
     finally { setBusyId(null); }
   };
 

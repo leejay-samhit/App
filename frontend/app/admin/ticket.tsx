@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { View, Text, StyleSheet, TextInput, TouchableOpacity, FlatList, KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Image, ScrollView, RefreshControl } from "react-native";
+import { View, Text, StyleSheet, TextInput, TouchableOpacity, FlatList, KeyboardAvoidingView, Platform, ActivityIndicator, Image, ScrollView, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
@@ -7,6 +7,7 @@ import * as ImagePicker from "expo-image-picker";
 import { api, formatApiError } from "../../src/api";
 import { useAuth } from "../../src/auth";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type Msg = { id: string; ticket_id: string; sender_id: string; sender_type: "user" | "admin"; sender_name?: string; sender_email?: string; message: string; attachment_b64?: string | null; created_at: string };
 type Ticket = { id: string; subject: string; category: string; priority: string; status: string; user_email?: string; user_name?: string; user_id?: string; assigned_to_email?: string | null; assigned_to?: string | null; message_count: number; created_at: string; updated_at: string };
@@ -41,7 +42,7 @@ export default function AdminTicketDetail() {
     try {
       const { data } = await api.get<{ ticket: Ticket; messages: Msg[] }>(`/tickets/${id}`);
       setTicket(data.ticket); setMessages(data.messages || []);
-    } catch (e) { Alert.alert("Couldn't load ticket", formatApiError(e)); }
+    } catch (e) { notify("Couldn't load ticket", formatApiError(e)); }
     finally { setLoading(false); setRefreshing(false); }
   }, [id]);
 
@@ -67,21 +68,21 @@ export default function AdminTicketDetail() {
     try {
       await api.post(`/tickets/${id}/reply`, { message: m, attachment_b64: attach });
       setReply(""); setAttach(null); await load();
-    } catch (e) { Alert.alert("Couldn't send", formatApiError(e)); }
+    } catch (e) { notify("Couldn't send", formatApiError(e)); }
     finally { setSending(false); }
   };
 
   const setStatusTo = async (s: string) => {
     setActionBusy(true);
     try { await api.patch(`/admin/tickets/${id}`, { status: s }); setActionsOpen(false); await load(); }
-    catch (e) { Alert.alert("Couldn't update", formatApiError(e)); }
+    catch (e) { notify("Couldn't update", formatApiError(e)); }
     finally { setActionBusy(false); }
   };
 
   const setPriorityTo = async (p: string) => {
     setActionBusy(true);
     try { await api.patch(`/admin/tickets/${id}`, { priority: p }); setActionsOpen(false); await load(); }
-    catch (e) { Alert.alert("Couldn't update", formatApiError(e)); }
+    catch (e) { notify("Couldn't update", formatApiError(e)); }
     finally { setActionBusy(false); }
   };
 
@@ -89,14 +90,14 @@ export default function AdminTicketDetail() {
     if (!user) return;
     setActionBusy(true);
     try { await api.patch(`/admin/tickets/${id}`, { assigned_to: user.id }); setActionsOpen(false); await load(); }
-    catch (e) { Alert.alert("Couldn't assign", formatApiError(e)); }
+    catch (e) { notify("Couldn't assign", formatApiError(e)); }
     finally { setActionBusy(false); }
   };
 
   const unassign = async () => {
     setActionBusy(true);
     try { await api.patch(`/admin/tickets/${id}`, { assigned_to: "" }); setActionsOpen(false); await load(); }
-    catch (e) { Alert.alert("Couldn't unassign", formatApiError(e)); }
+    catch (e) { notify("Couldn't unassign", formatApiError(e)); }
     finally { setActionBusy(false); }
   };
 

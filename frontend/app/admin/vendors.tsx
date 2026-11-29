@@ -1,10 +1,11 @@
 import { useCallback, useState } from "react";
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, RefreshControl } from "react-native";
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type Vendor = {
   id: string; email: string; name: string; shop_name?: string;
@@ -23,7 +24,7 @@ export default function AdminVendorsList() {
     try {
       const { data } = await api.get<{ items: Vendor[] }>("/admin/vendors/detailed");
       setItems(data.items || []);
-    } catch (e) { Alert.alert("Couldn't load", formatApiError(e)); }
+    } catch (e) { notify("Couldn't load", formatApiError(e)); }
     finally { setLoading(false); setRefreshing(false); }
   }, []);
 
@@ -31,12 +32,12 @@ export default function AdminVendorsList() {
 
   const toggleSuspend = (v: Vendor) => {
     const action = v.vendor_status === "suspended" ? "reactivate" : "suspend";
-    Alert.alert(`${action[0].toUpperCase() + action.slice(1)} ${v.shop_name || v.email}?`, "", [
+    notify(`${action[0].toUpperCase() + action.slice(1)} ${v.shop_name || v.email}?`, "", [
       { text: "Cancel", style: "cancel" },
       { text: action[0].toUpperCase() + action.slice(1), style: action === "suspend" ? "destructive" : "default", onPress: async () => {
         setBusyId(v.id);
         try { await api.post(`/admin/vendors/${v.id}/${action}`); await load(); }
-        catch (e) { Alert.alert("Failed", formatApiError(e)); }
+        catch (e) { notify("Failed", formatApiError(e)); }
         finally { setBusyId(null); }
       } }
     ]);

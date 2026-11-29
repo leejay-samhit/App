@@ -21,6 +21,7 @@ import * as LocalAuth from "expo-local-authentication";
 import { api, formatApiError } from "../../src/api";
 import { useChatSettings, wallpaperStyle, Wallpaper } from "../../src/chat-settings";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 export default function ChatSettingsScreen() {
   const router = useRouter();
@@ -60,7 +61,7 @@ export default function ChatSettingsScreen() {
                 key={key}
                 style={[styles.preset, wallpaperStyle(wp, settings.presets), selected && styles.presetSelected]}
                 onPress={async () => {
-                  try { await setDefaultWallpaper(wp); } catch (e) { Alert.alert("Couldn't save", formatApiError(e)); }
+                  try { await setDefaultWallpaper(wp); } catch (e) { notify("Couldn't save", formatApiError(e)); }
                 }}
                 testID={`chat-wp-${key}`}
               >
@@ -78,7 +79,7 @@ export default function ChatSettingsScreen() {
         {settings.default_wallpaper ? (
           <TouchableOpacity
             style={styles.clearBtn}
-            onPress={async () => { try { await setDefaultWallpaper(null); } catch (e) { Alert.alert("Couldn't clear", formatApiError(e)); } }}
+            onPress={async () => { try { await setDefaultWallpaper(null); } catch (e) { notify("Couldn't clear", formatApiError(e)); } }}
             testID="chat-wp-clear"
           >
             <Feather name="x-circle" size={14} color={colors.textMuted} />
@@ -158,7 +159,7 @@ function BiometricRow() {
         const hw = await LocalAuth.hasHardwareAsync();
         const enrolled = await LocalAuth.isEnrolledAsync();
         if (!hw || !enrolled) {
-          Alert.alert("Biometric unavailable", "Enrol a fingerprint or face in your phone settings first.");
+          notify("Biometric unavailable", "Enrol a fingerprint or face in your phone settings first.");
           return;
         }
       } catch { /* fall through */ }

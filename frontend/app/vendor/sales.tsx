@@ -7,6 +7,7 @@ import { Stack, useRouter } from "expo-router";
 import { colors, spacing, formatINR } from "../../src/theme";
 import { listSales, cancelSale, refundSale, PosSale } from "../../src/vendor-pos-client";
 import { formatApiError } from "../../src/api";
+import { notify } from "../../src/notify";
 
 export default function VendorSalesHistory() {
   const router = useRouter();
@@ -24,7 +25,7 @@ export default function VendorSalesHistory() {
     try {
       const r = await listSales({ q: q || undefined, status: status || undefined, limit: 100 });
       setItems(r.items); setTotal(r.total);
-    } catch (e) { Alert.alert("Load failed", formatApiError(e)); }
+    } catch (e) { notify("Load failed", formatApiError(e)); }
     finally { setLoading(false); setRefreshing(false); }
   }, [q, status]);
 
@@ -44,7 +45,7 @@ export default function VendorSalesHistory() {
       else await refundSale(confirm.sale.id);
       setConfirm(null);
       load();
-    } catch (e) { Alert.alert("Failed", formatApiError(e)); }
+    } catch (e) { notify("Failed", formatApiError(e)); }
     finally { setConfirmBusy(false); }
   };
 

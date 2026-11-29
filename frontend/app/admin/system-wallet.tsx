@@ -1,7 +1,17 @@
 import { useCallback, useMemo, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
-  RefreshControl, Alert, Modal, TextInput, KeyboardAvoidingView, Platform, Linking,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  RefreshControl,
+  Modal,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  Linking,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -12,6 +22,7 @@ import { CollapsibleSection } from "../../src/collapsible-section";
 import { GradientCard } from "../../src/gradient-card";
 import { downloadInvoicePdf, fetchInvoiceHtml } from "../../src/invoices";
 import { WebView } from "react-native-webview";
+import { notify } from "../../src/notify";
 
 /** Buckets shown in the UI — keep order aligned with business priority. */
 type BucketKey =
@@ -245,7 +256,7 @@ export default function AdminSystemWallet() {
       const r = await api.get(`/admin/refunds/preview/${u.id}?gst_refund=${gst ? "true" : "false"}`);
       setRefundPreview(r.data);
     } catch (e: any) {
-      Alert.alert("Preview failed", formatApiError(e));
+      notify("Preview failed", formatApiError(e));
       setRefundPreview(null);
     }
   }, []);
@@ -259,14 +270,14 @@ export default function AdminSystemWallet() {
         comments: refundComments?.trim() || null,
         final_action: refundAction,
       });
-      Alert.alert(
+      notify(
         "Refund processed",
         `₹${refundPreview.refund_amount.toLocaleString("en-IN")} refunded · clawed back from ${refundPreview.clawback.count} upline${refundPreview.clawback.count === 1 ? "" : "s"}.`,
       );
       closeRefund();
       await load();
     } catch (e) {
-      Alert.alert("Refund failed", formatApiError(e));
+      notify("Refund failed", formatApiError(e));
       setRefundSubmitting(false);
     }
   }, [refundTarget, refundPreview, refundGst, refundComments, refundAction, load]);
@@ -280,7 +291,7 @@ export default function AdminSystemWallet() {
   const doReset = useCallback(async () => {
     if (!resetTarget) return;
     if (resetConfirmText.trim().toUpperCase() !== "RESET") {
-      Alert.alert("Type RESET", "Please type RESET in capital letters to confirm.");
+      notify("Type RESET", "Please type RESET in capital letters to confirm.");
       return;
     }
     setResetBusy(true);
@@ -298,11 +309,11 @@ export default function AdminSystemWallet() {
       } else {
         msg = `Archived ${data?.archived ?? 0} entries · Removed ${data?.deleted ?? 0} from live ledger.\n\nArchived rows live in ${resetTarget === "bank" ? "bank_ledger_archived" : "expenses_archived"} and can be restored by support.`;
       }
-      Alert.alert("Ledger reset", msg);
+      notify("Ledger reset", msg);
       closeReset();
       await load();
     } catch (e) {
-      Alert.alert("Reset failed", formatApiError(e));
+      notify("Reset failed", formatApiError(e));
       setResetBusy(false);
     }
   }, [resetTarget, resetConfirmText, load]);
@@ -332,7 +343,7 @@ export default function AdminSystemWallet() {
       setGroupSubtotal(Number(data?.subtotal || 0));
       setGroupTitle(String(data?.title || gid));
     } catch (e) {
-      Alert.alert("Could not load group transactions", formatApiError(e));
+      notify("Could not load group transactions", formatApiError(e));
       setGroupTxns([]);
     } finally {
       setGroupLoading(false);
@@ -343,7 +354,7 @@ export default function AdminSystemWallet() {
   const exportFile = useCallback((kind: "transactions" | "expenses" | "bank") => {
     const base = (process.env.EXPO_PUBLIC_BACKEND_URL || "").replace(/\/$/, "");
     const url = `${base}/api/admin/finance/export/${kind}`;
-    Linking.openURL(url).catch(() => Alert.alert("Could not open", url));
+    Linking.openURL(url).catch(() => notify("Could not open", url));
   }, []);
 
   // Bucket-detail drawer state
@@ -364,8 +375,8 @@ export default function AdminSystemWallet() {
 
   const submitTally = async () => {
     const amt = Number(tallyAmount);
-    if (!amt || amt <= 0) return Alert.alert("Amount required");
-    if (tallyNote.trim().length < 3) return Alert.alert("Please add a short note (min 3 chars).");
+    if (!amt || amt <= 0) return notify("Amount required");
+    if (tallyNote.trim().length < 3) return notify("Please add a short note (min 3 chars).");
     setTallyBusy(true);
     try {
       await api.post("/admin/system-wallet/tally-withdraw", {
@@ -376,9 +387,9 @@ export default function AdminSystemWallet() {
       setTallyOpen(false);
       setTallyAmount(""); setTallyNote(""); setTallyBucket("direct_added");
       await load();
-      Alert.alert("Recorded", `Withdrew ${formatINR(amt)} from System Wallet for account tally.`);
+      notify("Recorded", `Withdrew ${formatINR(amt)} from System Wallet for account tally.`);
     } catch (e) {
-      Alert.alert("Could not record", formatApiError(e));
+      notify("Could not record", formatApiError(e));
     } finally {
       setTallyBusy(false);
     }
@@ -411,7 +422,7 @@ export default function AdminSystemWallet() {
         : status === 401 || status === 403
         ? "You're not authorized to view this invoice."
         : e?.response?.data?.detail || e?.message || "Could not load invoice. Please try again.";
-      Alert.alert("Invoice unavailable", msg);
+      notify("Invoice unavailable", msg);
       setInvoiceTxnId(null);
     } finally {
       setInvoiceBusy(false);
@@ -436,7 +447,7 @@ export default function AdminSystemWallet() {
       setBucketTxns(data?.items || []);
       setBucketSubtotal(Number(data?.subtotal || 0));
     } catch (e) {
-      Alert.alert("Failed", formatApiError(e));
+      notify("Failed", formatApiError(e));
       setBucketTxns([]);
     } finally {
       setBucketLoading(false);
@@ -1553,14 +1564,14 @@ function NwBankModal({ open, onClose, onSaved }: any) {
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
-    if (!amount || !description) return Alert.alert("Required", "Amount and description required");
+    if (!amount || !description) return notify("Required", "Amount and description required");
     setBusy(true);
     try {
       await api.post("/admin/bank-ledger", { kind, amount: Number(amount), bank, utr, description });
       setAmount(""); setBank(""); setUtr(""); setDescription("");
       onSaved(); onClose();
     } catch (e) {
-      Alert.alert("Could not save", formatApiError(e));
+      notify("Could not save", formatApiError(e));
     } finally { setBusy(false); }
   };
 
@@ -1605,14 +1616,14 @@ function NwExpenseModal({ open, onClose, onSaved }: any) {
   const cats = ["server_hosting", "sms_charges", "whatsapp_api", "staff_salary", "marketing", "legal_fees", "office_expenses", "payment_gateway", "refunds", "gst_paid", "other"];
 
   const submit = async () => {
-    if (!amount || !description) return Alert.alert("Required", "Amount and description required");
+    if (!amount || !description) return notify("Required", "Amount and description required");
     setBusy(true);
     try {
       await api.post("/admin/expenses", { category, amount: Number(amount), description, vendor });
       setAmount(""); setDescription(""); setVendor("");
       onSaved(); onClose();
     } catch (e) {
-      Alert.alert("Could not save", formatApiError(e));
+      notify("Could not save", formatApiError(e));
     } finally { setBusy(false); }
   };
 
@@ -1655,14 +1666,14 @@ function NwAdjustModal({ open, onClose, onSaved }: any) {
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
-    if (!userId || !amount || !description) return Alert.alert("Required", "User ID, amount and description required");
+    if (!userId || !amount || !description) return notify("Required", "User ID, amount and description required");
     setBusy(true);
     try {
       await api.post("/admin/transactions/adjust", { user_id: userId, amount: Number(amount), description, category });
       setUserId(""); setAmount(""); setDescription("");
       onSaved(); onClose();
     } catch (e) {
-      Alert.alert("Could not save", formatApiError(e));
+      notify("Could not save", formatApiError(e));
     } finally { setBusy(false); }
   };
 

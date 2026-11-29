@@ -1,7 +1,17 @@
 import { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl, TouchableOpacity,
-  Modal, TextInput, Alert, KeyboardAvoidingView, Platform, ScrollView,
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  ActivityIndicator,
+  RefreshControl,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -9,6 +19,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { useAuth } from "../../src/auth";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type AdminUser = {
   id: string;
@@ -95,7 +106,7 @@ export default function AdminAdmins() {
       setItems(adminsRes.data);
       if (pinRes.data) setPinStatus(pinRes.data);
     } catch (e) {
-      Alert.alert("Error", formatApiError(e));
+      notify("Error", formatApiError(e));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -106,15 +117,15 @@ export default function AdminAdmins() {
 
   const onSetDangerPin = async () => {
     if (!pinNewOk) {
-      Alert.alert("Invalid PIN", "PIN must be exactly 6 digits (0–9).");
+      notify("Invalid PIN", "PIN must be exactly 6 digits (0–9).");
       return;
     }
     if (!pinMatches) {
-      Alert.alert("Mismatch", "The two new PIN entries don't match.");
+      notify("Mismatch", "The two new PIN entries don't match.");
       return;
     }
     if (pinStatus?.is_set && !pinCurrentOk) {
-      Alert.alert("Current PIN required", "Enter your current 6-digit Danger PIN.");
+      notify("Current PIN required", "Enter your current 6-digit Danger PIN.");
       return;
     }
     setBusy("danger-pin");
@@ -126,15 +137,15 @@ export default function AdminAdmins() {
       setPinOpen(false);
       setPinCurrent(""); setPinNew(""); setPinNew2("");
       await load();
-      Alert.alert("Saved", "Danger PIN updated.");
+      notify("Saved", "Danger PIN updated.");
     } catch (e) {
-      Alert.alert("Save failed", formatApiError(e));
+      notify("Save failed", formatApiError(e));
     } finally { setBusy(null); }
   };
 
   const onCreate = async () => {
     if (!name.trim() || !email.trim() || password.length < 6) {
-      Alert.alert("Missing fields", "Name, email, and a 6+ char password are required.");
+      notify("Missing fields", "Name, email, and a 6+ char password are required.");
       return;
     }
     setBusy("create");
@@ -149,9 +160,9 @@ export default function AdminAdmins() {
       setCreateOpen(false);
       setName(""); setEmail(""); setPassword(""); setPhone(""); setCreateRole("products_manager");
       await load();
-      Alert.alert("Admin created", `${email.trim()} has been added as ${createRole}.`);
+      notify("Admin created", `${email.trim()} has been added as ${createRole}.`);
     } catch (e) {
-      Alert.alert("Create failed", formatApiError(e));
+      notify("Create failed", formatApiError(e));
     } finally { setBusy(null); }
   };
 
@@ -167,9 +178,9 @@ export default function AdminAdmins() {
       setPromoteOpen(false);
       setPromoteEmail(""); setPromoteRole("products_manager");
       await load();
-      Alert.alert("Promoted", `${target.email} is now ${promoteRole}.`);
+      notify("Promoted", `${target.email} is now ${promoteRole}.`);
     } catch (e: any) {
-      Alert.alert("Promote failed", e?.message?.includes("User not found") ? "No user with that email." : formatApiError(e));
+      notify("Promote failed", e?.message?.includes("User not found") ? "No user with that email." : formatApiError(e));
     } finally { setBusy(null); }
   };
 
@@ -181,12 +192,12 @@ export default function AdminAdmins() {
       setEditFor(null);
       await load();
     } catch (e) {
-      Alert.alert("Update failed", formatApiError(e));
+      notify("Update failed", formatApiError(e));
     } finally { setBusy(null); }
   };
 
   const onDemote = (a: AdminUser) => {
-    Alert.alert(
+    notify(
       "Demote admin?",
       `${a.email} will lose all admin access and become a regular user.`,
       [
@@ -200,7 +211,7 @@ export default function AdminAdmins() {
               await api.post(`/admin/users/${a.id}/demote`);
               await load();
             } catch (e) {
-              Alert.alert("Demote failed", formatApiError(e));
+              notify("Demote failed", formatApiError(e));
             } finally { setBusy(null); }
           },
         },
@@ -218,7 +229,7 @@ export default function AdminAdmins() {
       }
       await load();
     } catch (e) {
-      Alert.alert("Action failed", formatApiError(e));
+      notify("Action failed", formatApiError(e));
     } finally { setBusy(null); }
   };
 

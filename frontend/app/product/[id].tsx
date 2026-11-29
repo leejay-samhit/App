@@ -7,9 +7,21 @@
 // spec tabs, What's-in-the-Box, customer reviews with rating + photos.
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, ActivityIndicator,
-  Alert, RefreshControl, TextInput, Modal, Pressable, KeyboardAvoidingView, Platform,
-  NativeSyntheticEvent, NativeScrollEvent,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Image,
+  ActivityIndicator,
+  RefreshControl,
+  TextInput,
+  Modal,
+  Pressable,
+  KeyboardAvoidingView,
+  Platform,
+  NativeSyntheticEvent,
+  NativeScrollEvent,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -259,7 +271,7 @@ export default function ProductDetailScreen() {
     if (hasVariants && !selected) {
       // Nudge instead of failing: highlight the picker and scroll to it.
       setSizeError(true);
-      Alert.alert("Choose a size", "Please select a size before adding this item.");
+      notify("Choose a size", "Please select a size before adding this item.");
       return;
     }
     setAdding(true);
@@ -270,11 +282,11 @@ export default function ProductDetailScreen() {
         ...(selected ? { variant_id: selected.id } : {}),
       });
       if (alsoBuy) router.push("/checkout" as any);
-      else Alert.alert("Added to cart", `${qty} × ${product.name}`, [
+      else notify("Added to cart", `${qty} × ${product.name}`, [
         { text: "Keep shopping", style: "cancel" },
         { text: "View cart", onPress: () => router.push("/cart" as any) },
       ]);
-    } catch (e) { Alert.alert("Failed", formatApiError(e)); }
+    } catch (e) { notify("Failed", formatApiError(e)); }
     finally { setAdding(false); }
   };
 
@@ -282,7 +294,7 @@ export default function ProductDetailScreen() {
     try {
       const r = await api.post<{ saved: boolean }>(`/products/${product.id}/save`);
       setSaved(!!r.data?.saved);
-    } catch (e) { Alert.alert("Failed", formatApiError(e)); }
+    } catch (e) { notify("Failed", formatApiError(e)); }
   };
 
   const onAskVendor = async () => {
@@ -298,7 +310,7 @@ export default function ProductDetailScreen() {
         // — previously the message vanished into public Q&A only).
         router.push(`/chat/${threadId}` as any);
       } else {
-        Alert.alert(
+        notify(
           "Question posted",
           "The vendor has been notified. Their reply will appear in your Chat inbox.",
         );
@@ -311,7 +323,7 @@ export default function ProductDetailScreen() {
   const onToggleHelpful = async (rev: Review) => {
     if (!product) return;
     if (rev.user_id === user?.id) {
-      Alert.alert("Not allowed", "You can't mark your own review as helpful.");
+      notify("Not allowed", "You can't mark your own review as helpful.");
       return;
     }
     // Optimistic toggle
@@ -330,7 +342,7 @@ export default function ProductDetailScreen() {
       } : r));
     } catch (e) {
       setReviews(prev); // rollback
-      Alert.alert("Couldn't update vote", formatApiError(e));
+      notify("Couldn't update vote", formatApiError(e));
     }
   };
 
@@ -1075,32 +1087,32 @@ function WriteReviewModal({ visible, onClose, productId, onPosted }: { visible: 
   useEffect(() => { if (visible) { setRating(5); setTitle(""); setBody(""); setImages([]); } }, [visible]);
 
   const pickFromGallery = async () => {
-    if (images.length >= 3) { Alert.alert("Max 3 photos"); return; }
+    if (images.length >= 3) { notify("Max 3 photos"); return; }
     setPicking(true);
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) { Alert.alert("Permission needed"); return; }
+      if (!perm.granted) { notify("Permission needed"); return; }
       const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.7 });
       if (!r.canceled && r.assets?.[0]?.uri) {
         const m = await ImageManipulator.manipulateAsync(r.assets[0].uri, [{ resize: { width: 900 } }], { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG, base64: true });
         if (m.base64) setImages((prev) => [...prev, `data:image/jpeg;base64,${m.base64}`]);
       }
-    } catch (e) { Alert.alert("Failed", formatApiError(e)); }
+    } catch (e) { notify("Failed", formatApiError(e)); }
     finally { setPicking(false); }
   };
 
   const captureFromCamera = async () => {
-    if (images.length >= 3) { Alert.alert("Max 3 photos"); return; }
+    if (images.length >= 3) { notify("Max 3 photos"); return; }
     setPicking(true);
     try {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
-      if (!perm.granted) { Alert.alert("Camera permission needed"); return; }
+      if (!perm.granted) { notify("Camera permission needed"); return; }
       const r = await ImagePicker.launchCameraAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.7 });
       if (!r.canceled && r.assets?.[0]?.uri) {
         const m = await ImageManipulator.manipulateAsync(r.assets[0].uri, [{ resize: { width: 900 } }], { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG, base64: true });
         if (m.base64) setImages((prev) => [...prev, `data:image/jpeg;base64,${m.base64}`]);
       }
-    } catch (e) { Alert.alert("Camera failed", formatApiError(e)); }
+    } catch (e) { notify("Camera failed", formatApiError(e)); }
     finally { setPicking(false); }
   };
 
@@ -1109,7 +1121,7 @@ function WriteReviewModal({ visible, onClose, productId, onPosted }: { visible: 
     try {
       await api.post(`/products/${productId}/reviews`, { rating, title: title.trim(), body: body.trim(), images });
       onPosted();
-    } catch (e) { Alert.alert("Failed", formatApiError(e)); }
+    } catch (e) { notify("Failed", formatApiError(e)); }
     finally { setPosting(false); }
   };
 

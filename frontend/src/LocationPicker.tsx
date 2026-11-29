@@ -22,10 +22,11 @@
  *   let the user type pincode/state/district/city manually.
  */
 import React, { useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, Alert, Linking } from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, Linking } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { captureCurrentPlace } from "./capture-location";
 import { colors, radii, spacing } from "./theme";
+import { notify } from "./notify";
 
 export type LocationValue = {
   latitude: number | null;
@@ -78,13 +79,13 @@ export function LocationPicker({ value, onChange, title = "Location", hint, extr
         address: place.address || value.address,
       });
       if (!place.pincode && place.rejectedPincode) {
-        Alert.alert(
+        notify(
           "Check the pincode",
           `${place.rejectedPincode} isn't in the postal list, so we left the field for you to type the correct one. Your GPS point is saved.`,
         );
       }
     } catch (e: any) {
-      Alert.alert("Couldn't capture location", e?.message || "Please try again.");
+      notify("Couldn't capture location", e?.message || "Please try again.");
     } finally { setBusy(false); }
   };
 

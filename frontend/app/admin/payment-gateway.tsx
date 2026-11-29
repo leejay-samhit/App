@@ -1,10 +1,11 @@
 import { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, RefreshControl } from "react-native";
+import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, KeyboardAvoidingView, Platform, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type GatewayInfo = {
   key_id: string;
@@ -36,7 +37,7 @@ export default function AdminPaymentGateway() {
       const { data } = await api.get<GatewayInfo>("/admin/payment-gateway");
       setInfo(data);
     } catch (e) {
-      Alert.alert("Couldn't load", formatApiError(e));
+      notify("Couldn't load", formatApiError(e));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -47,18 +48,18 @@ export default function AdminPaymentGateway() {
 
   const onSave = async () => {
     if (!keyId.trim() || !keySecret.trim()) {
-      Alert.alert("Missing fields", "Please enter both Key ID and Key Secret.");
+      notify("Missing fields", "Please enter both Key ID and Key Secret.");
       return;
     }
     setSaving(true);
     setTestResult(null);
     try {
       await api.put("/admin/payment-gateway", { key_id: keyId.trim(), key_secret: keySecret.trim() });
-      Alert.alert("Saved", "Razorpay credentials updated and verified.");
+      notify("Saved", "Razorpay credentials updated and verified.");
       setKeyId(""); setKeySecret(""); setShowSecret(false);
       await load();
     } catch (e) {
-      Alert.alert("Couldn't save", formatApiError(e));
+      notify("Couldn't save", formatApiError(e));
     } finally {
       setSaving(false);
     }
@@ -79,14 +80,14 @@ export default function AdminPaymentGateway() {
   };
 
   const onReset = () => {
-    Alert.alert("Reset to .env credentials?", "This clears the keys saved here and falls back to environment configuration. App will not lose payments already processed.", [
+    notify("Reset to .env credentials?", "This clears the keys saved here and falls back to environment configuration. App will not lose payments already processed.", [
       { text: "Cancel", style: "cancel" },
       { text: "Reset", style: "destructive", onPress: async () => {
         setResetting(true);
         try {
           await api.delete("/admin/payment-gateway");
           await load();
-        } catch (e) { Alert.alert("Couldn't reset", formatApiError(e)); }
+        } catch (e) { notify("Couldn't reset", formatApiError(e)); }
         finally { setResetting(false); }
       }},
     ]);

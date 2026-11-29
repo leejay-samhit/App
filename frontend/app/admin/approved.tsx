@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl, TouchableOpacity, Alert, ScrollView } from "react-native";
+import { View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl, TouchableOpacity, ScrollView } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -8,6 +8,7 @@ import { useAuth } from "../../src/auth";
 import { downloadText } from "../../src/download";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { useTabSwipe } from "../../src/use-swipe-pager";
+import { notify } from "../../src/notify";
 
 type ApprovedRecord = {
   id: string;
@@ -67,7 +68,7 @@ const swipe = useTabSwipe(TABS.map((t) => t.key), tab, setTab);
       setItems(data.items);
       setCounts(data.counts || {});
     } catch (e) {
-      Alert.alert("Error", formatApiError(e));
+      notify("Error", formatApiError(e));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -89,18 +90,18 @@ const swipe = useTabSwipe(TABS.map((t) => t.key), tab, setTab);
       const out = await downloadText({ filename, content: csv, mimeType: "text/csv" });
       if (out.ok) {
         const lines = csv.split("\n").length - 1;
-        Alert.alert(
+        notify(
           "Export ready",
           `${lines} record${lines === 1 ? "" : "s"} exported.${out.method === "browser" ? "\n\nCheck your browser's Downloads folder." : ""}`,
         );
       }
     } catch (e) {
-      Alert.alert("Export failed", formatApiError(e));
+      notify("Export failed", formatApiError(e));
     }
   };
 
   const onDelete = (rec: ApprovedRecord) => {
-    Alert.alert(
+    notify(
       "Remove archive record?",
       `This removes ONLY the archive entry for ${rec.email || rec.name}. The underlying user account stays active.`,
       [
@@ -114,7 +115,7 @@ const swipe = useTabSwipe(TABS.map((t) => t.key), tab, setTab);
               await api.delete(`/admin/approved-registrations/${rec.id}`);
               await load();
             } catch (e) {
-              Alert.alert("Failed", formatApiError(e));
+              notify("Failed", formatApiError(e));
             } finally { setBusy(null); }
           },
         },

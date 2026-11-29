@@ -8,8 +8,15 @@
 //     to a system printer / PDF viewer / share sheet.
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal,
-  ActivityIndicator, Alert, Share, Platform,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Modal,
+  ActivityIndicator,
+  Share,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -23,6 +30,7 @@ import { formatApiError } from "../../src/api";
 // Channel tab order — also the sequence the left/right swipe walks through.
 const INV_TABS: ("all" | "pos" | "online")[] = ["all", "pos", "online"];
 import { FadeSlideIn, ListRowSkeleton } from "../../src/anim";
+import { notify } from "../../src/notify";
 
 export default function VendorInvoices() {
   const router = useRouter();
@@ -111,7 +119,7 @@ export default function VendorInvoices() {
           setPreview({ ...one, _channel: "pos" });
         } catch { /* ignore */ }
       }
-    } catch (e) { Alert.alert("Load failed", formatApiError(e)); }
+    } catch (e) { notify("Load failed", formatApiError(e)); }
     finally { setLoading(false); }
   }, [open]);
 
@@ -222,16 +230,16 @@ export default function VendorInvoices() {
             w.focus();
             setTimeout(() => w.print(), 400);
           } else {
-            Alert.alert("Popup blocked", "Please allow popups to print the invoice.");
+            notify("Popup blocked", "Please allow popups to print the invoice.");
           }
         } catch (e) {
-          Alert.alert("Print failed", formatApiError(e));
+          notify("Print failed", formatApiError(e));
         }
       } else {
         await Print.printAsync({ html });
       }
     } catch (e) {
-      Alert.alert("Print failed", formatApiError(e));
+      notify("Print failed", formatApiError(e));
     } finally {
       setPrinting(false);
     }

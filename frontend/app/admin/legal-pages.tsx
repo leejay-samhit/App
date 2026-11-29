@@ -8,7 +8,6 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  Alert,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
@@ -18,6 +17,7 @@ import { Feather } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, spacing } from "../../src/theme";
+import { notify } from "../../src/notify";
 
 type Kind = "contact_us" | "refund" | "privacy" | "terms" | "about";
 type Page = {
@@ -43,7 +43,7 @@ export default function AdminLegalEditor() {
   const [draft, setDraft] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
-  // Inline feedback that works on web AND native — Alert.alert() is a no-op
+  // Inline feedback that works on web AND native — notify() is a no-op
   // in the web preview, which made failed saves look successful there.
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -66,7 +66,7 @@ export default function AdminLegalEditor() {
 
   const switchTab = (k: Kind) => {
     if (dirty) {
-      Alert.alert(
+      notify(
         "Discard changes?",
         "You have unsaved edits. Switch tabs and discard them?",
         [
@@ -121,7 +121,7 @@ export default function AdminLegalEditor() {
   };
 
   const resetToDefault = async () => {
-    Alert.alert(
+    notify(
       "Reset to default?",
       "This removes your custom content and restores the system default for this page.",
       [

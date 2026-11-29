@@ -235,9 +235,9 @@ async def register(key: str, data: bytes, ctype: str, *, original: Optional[byte
         if orig_sha and orig_sha not in (existing.get("original_sha256s") or []):
             await db[LIB].update_one({"key": key}, {"$addToSet": {"original_sha256s": orig_sha}})
         return existing
-    meta, _err = validate(data, max_bytes=64 * 1024 * 1024)
+    # Full decode + DCT hash are CPU work: keep them off the event loop.
+    (meta, _err), h = await asyncio.to_thread(lambda: (validate(data, max_bytes=64 * 1024 * 1024), phash(data)))
     meta = meta or {"width": 0, "height": 0, "mime": ctype, "format": "", "has_alpha": False}
-    h = phash(data)
     settings = await get_settings()
     candidates: List[Dict[str, Any]] = []
     if review and settings["review_enabled"] and h is not None:

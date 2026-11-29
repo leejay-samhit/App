@@ -1,7 +1,16 @@
 import { useEffect, useState, useCallback } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
-  Alert, RefreshControl, TextInput, Image, Modal, Switch,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  RefreshControl,
+  TextInput,
+  Image,
+  Modal,
+  Switch,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -11,6 +20,7 @@ import * as ImageManipulator from "expo-image-manipulator";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { GradientCard } from "../../src/gradient-card";
+import { notify } from "../../src/notify";
 
 type Banner = {
   id: string;
@@ -48,7 +58,7 @@ export default function AdminPromoBannersScreen() {
         : (pData?.items || pData?.products || []);
       setProducts(products);
     } catch (e) {
-      Alert.alert("Failed to load", formatApiError(e));
+      notify("Failed to load", formatApiError(e));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -58,7 +68,7 @@ export default function AdminPromoBannersScreen() {
   useEffect(() => { load(); }, [load]);
 
   const onDelete = (b: Banner) => {
-    Alert.alert("Delete banner?", `"${b.title || "Untitled"}" will be removed permanently.`, [
+    notify("Delete banner?", `"${b.title || "Untitled"}" will be removed permanently.`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete", style: "destructive",
@@ -66,7 +76,7 @@ export default function AdminPromoBannersScreen() {
           try {
             await api.delete(`/admin/promo-banners/${b.id}`);
             setItems((prev) => prev.filter((x) => x.id !== b.id));
-          } catch (e) { Alert.alert("Delete failed", formatApiError(e)); }
+          } catch (e) { notify("Delete failed", formatApiError(e)); }
         },
       },
     ]);
@@ -76,7 +86,7 @@ export default function AdminPromoBannersScreen() {
     try {
       await api.patch(`/admin/promo-banners/${b.id}`, { active: !b.active });
       setItems((prev) => prev.map((x) => x.id === b.id ? { ...x, active: !b.active } : x));
-    } catch (e) { Alert.alert("Update failed", formatApiError(e)); }
+    } catch (e) { notify("Update failed", formatApiError(e)); }
   };
 
   const openCreate = () => { setEditing(null); setShowForm(true); };
@@ -208,7 +218,7 @@ function BannerFormModal({ visible, banner, products, onClose, onSaved }: {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert("Permission needed", "Please allow photo library access.");
+        notify("Permission needed", "Please allow photo library access.");
         return;
       }
       const r = await ImagePicker.launchImageLibraryAsync({
@@ -226,13 +236,13 @@ function BannerFormModal({ visible, banner, products, onClose, onSaved }: {
         if (m.base64) setImageDataUrl(`data:image/jpeg;base64,${m.base64}`);
       }
     } catch (e) {
-      Alert.alert("Image pick failed", formatApiError(e));
+      notify("Image pick failed", formatApiError(e));
     } finally { setPicking(false); }
   };
 
   const onSave = async () => {
     if (!imageDataUrl) {
-      Alert.alert("Image required", "Please add a banner image.");
+      notify("Image required", "Please add a banner image.");
       return;
     }
     setSaving(true);
@@ -253,7 +263,7 @@ function BannerFormModal({ visible, banner, products, onClose, onSaved }: {
       }
       onSaved();
     } catch (e) {
-      Alert.alert("Save failed", formatApiError(e));
+      notify("Save failed", formatApiError(e));
     } finally { setSaving(false); }
   };
 

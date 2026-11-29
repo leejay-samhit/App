@@ -3,8 +3,17 @@
 // customer sees. The server owns all money side-effects.
 import React, { useCallback, useMemo, useState } from "react";
 import {
-  View, Text, StyleSheet, SectionList, RefreshControl, ActivityIndicator,
-  TouchableOpacity, Alert, Linking, Modal, TextInput, Platform,
+  View,
+  Text,
+  StyleSheet,
+  SectionList,
+  RefreshControl,
+  ActivityIndicator,
+  TouchableOpacity,
+  Linking,
+  Modal,
+  TextInput,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -12,6 +21,7 @@ import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-rou
 import { api, formatApiError } from "../../src/api";
 import { colors, spacing, radii, formatINR } from "../../src/theme";
 import { DPHeader, DPTabBar, DPStatusFilter, DPEmpty, useDPSwipe } from "../../src/delivery-ui";
+import { notify } from "../../src/notify";
 
 // The only forward moves a rider can make, in order (see NEXT below).
 const LABELS: Record<string, string> = {
@@ -80,14 +90,14 @@ export default function DeliveryOrders() {
     try {
       await api.patch(`/delivery-partner/orders/${o.id}/status`, { status: to });
       if (to === "delivered" && Number(o.cash_to_collect || 0) > 0) {
-        Alert.alert(
+        notify(
           "Cash collected",
           `${formatINR(Number(o.cash_to_collect))} has been added to the cash you owe Slangcart. Pay it in from the Money tab.`,
         );
       }
       await load();
     } catch (e) {
-      Alert.alert("Could not update", formatApiError(e));
+      notify("Could not update", formatApiError(e));
     } finally { setBusy(""); }
   };
 
@@ -103,7 +113,7 @@ export default function DeliveryOrders() {
       setInfoFor(null);
       await load();
     } catch (e) {
-      Alert.alert("Could not save", formatApiError(e));
+      notify("Could not save", formatApiError(e));
     } finally { setBusy(""); }
   };
 

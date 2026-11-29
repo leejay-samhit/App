@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, FlatList, ActivityIndicator, RefreshControl, TouchableOpacity,
-  Modal, TextInput, Alert, KeyboardAvoidingView, Platform, ScrollView, Image,
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  ActivityIndicator,
+  RefreshControl,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Image,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -9,6 +20,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { useTabSwipe } from "../../src/use-swipe-pager";
+import { notify } from "../../src/notify";
 
 type ApprovalUser = {
   id: string;
@@ -71,7 +83,7 @@ const swipe = useTabSwipe(["pending", "approved", "rejected"] as const, tab, set
       const { data } = await api.get<ApprovalUser[]>(`/admin/approvals?status=${tab}`);
       setItems(data);
     } catch (e) {
-      Alert.alert("Error", formatApiError(e));
+      notify("Error", formatApiError(e));
     } finally { setLoading(false); setRefreshing(false); }
   }, [tab]);
 
@@ -94,7 +106,7 @@ const swipe = useTabSwipe(["pending", "approved", "rejected"] as const, tab, set
       const { data } = await api.get<ApprovalDetail>(`/admin/approvals/${u.id}`);
       setDetailFor(data);
     } catch (e) {
-      Alert.alert("Error", formatApiError(e));
+      notify("Error", formatApiError(e));
       setDetailFor(null);
     } finally { setDetailLoading(false); }
   };
@@ -106,14 +118,14 @@ const swipe = useTabSwipe(["pending", "approved", "rejected"] as const, tab, set
       setDetailFor(null);
       await load();
     } catch (e) {
-      Alert.alert("Approve failed", formatApiError(e));
+      notify("Approve failed", formatApiError(e));
     } finally { setBusy(null); }
   };
 
   const submitReject = async () => {
     if (!rejectFor) return;
     if (rejectCat === "other" && !rejectCustom.trim()) {
-      Alert.alert("Remarks required", "Please enter remarks for this category.");
+      notify("Remarks required", "Please enter remarks for this category.");
       return;
     }
     setBusy(rejectFor.id);
@@ -127,9 +139,9 @@ const swipe = useTabSwipe(["pending", "approved", "rejected"] as const, tab, set
       setRejectCustom("");
       setDetailFor(null);
       await load();
-      Alert.alert("Rejected", "User moved to the Rejected Registrations archive.");
+      notify("Rejected", "User moved to the Rejected Registrations archive.");
     } catch (e) {
-      Alert.alert("Reject failed", formatApiError(e));
+      notify("Reject failed", formatApiError(e));
     } finally { setBusy(null); }
   };
 

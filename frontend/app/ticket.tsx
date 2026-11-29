@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { View, Text, StyleSheet, TextInput, TouchableOpacity, FlatList, KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Image, RefreshControl } from "react-native";
+import { View, Text, StyleSheet, TextInput, TouchableOpacity, FlatList, KeyboardAvoidingView, Platform, ActivityIndicator, Image, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
@@ -7,6 +7,7 @@ import * as ImagePicker from "expo-image-picker";
 import { api, formatApiError } from "../src/api";
 import { useAuth } from "../src/auth";
 import { colors, radii, spacing } from "../src/theme";
+import { notify } from "../src/notify";
 
 type Msg = {
   id: string; ticket_id: string; sender_id: string; sender_type: "user" | "admin";
@@ -43,7 +44,7 @@ export default function TicketDetailScreen() {
     try {
       const { data } = await api.get<{ ticket: Ticket; messages: Msg[] }>(`/tickets/${id}`);
       setTicket(data.ticket); setMessages(data.messages || []);
-    } catch (e) { Alert.alert("Couldn't load ticket", formatApiError(e)); }
+    } catch (e) { notify("Couldn't load ticket", formatApiError(e)); }
     finally { setLoading(false); setRefreshing(false); }
   }, [id]);
 
@@ -71,17 +72,17 @@ export default function TicketDetailScreen() {
     try {
       await api.post(`/tickets/${id}/reply`, { message: m, attachment_b64: attach });
       setReply(""); setAttach(null); await load();
-    } catch (e) { Alert.alert("Couldn't send", formatApiError(e)); }
+    } catch (e) { notify("Couldn't send", formatApiError(e)); }
     finally { setSending(false); }
   };
 
   const onCloseTicket = async () => {
-    Alert.alert("Close ticket?", "You can always create a new ticket if the issue persists.", [
+    notify("Close ticket?", "You can always create a new ticket if the issue persists.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Close", style: "destructive", onPress: async () => {
           try { await api.post(`/tickets/${id}/close`); await load(); }
-          catch (e) { Alert.alert("Couldn't close", formatApiError(e)); }
+          catch (e) { notify("Couldn't close", formatApiError(e)); }
         }
       }
     ]);
