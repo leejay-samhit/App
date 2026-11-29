@@ -3329,3 +3329,5 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - Backend error envelope + request ids + admin error log; friendly formatApiError.
 - Notification centre redesign + server filters/paging/soft remove; Android notification icon configured (needs new build).
 - Report: memory/IMAGE_RESET_AND_QUALITY_REPORT_2026-11.md
+- Error sweep (Nov 2026): API sweep 1,135 calls → 0 server errors; friendlyError() for caught errors on 22 screens; product page no longer calls admin-only /vendors/suggest for customers; X-Request-ID on all responses incl. 500s.
+- Photo health: core/photo_health.py, 09:00 + 20:00 IST in-app notification to admins (one per slot across workers), Overview "Photo health" card + Check now. Read-only.

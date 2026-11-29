@@ -13,7 +13,7 @@ import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Slider from "@react-native-community/slider";
 import { WebView } from "react-native-webview";
-import { api, formatApiError, resolveImageUrl } from "../src/api";
+import { api, formatApiError, resolveImageUrl, friendlyError } from "../src/api";
 import { ProductImage } from "../src/product-image";
 import { useAuth } from "../src/auth";
 import { colors, radii, spacing, formatINR } from "../src/theme";
@@ -136,7 +136,7 @@ export default function CheckoutScreen() {
         setTimeout(() => AsyncStorage.setItem(ADDRESS_KEY, JSON.stringify(snapshot)).catch(() => {}), 200);
       } catch { /* ignore */ }
     } catch (e: any) {
-      notify("Couldn't capture location", e?.message || "Try again in a moment.");
+      notify("Couldn't capture location", friendlyError(e, "Try again in a moment."));
     } finally { setGpsBusy(false); }
   };
   // Payment method — Jun 2026 adds the "wallet_cod" combo where the

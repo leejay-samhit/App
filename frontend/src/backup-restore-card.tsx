@@ -17,7 +17,7 @@ import { Feather } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 
-import { api, formatApiError } from "./api";
+import { api, formatApiError, friendlyError } from "./api";
 import { colors, radii } from "./theme";
 import { notify } from "./notify";
 
@@ -90,7 +90,7 @@ export function BackupRestoreCard({ onDone }: { onDone?: () => void }) {
       reset();
       setFile({ uri: a.uri, name: a.name || "backup", size, file: a.file });
     } catch (e: any) {
-      notify("Couldn't open the file", e?.message || "Pick a .slcbak backup file.");
+      notify("Couldn't open the file", friendlyError(e, "Pick a .slcbak backup file."));
     }
   }, []);
 

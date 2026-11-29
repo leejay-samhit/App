@@ -37,7 +37,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { api, formatApiError } from "../../src/api";
+import { api, formatApiError, friendlyError } from "../../src/api";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { OrderTimeline } from "../../src/order-timeline";
 import { FadeSlideIn, ListRowSkeleton } from "../../src/anim";
@@ -449,7 +449,7 @@ export default function VendorOrders() {
                       }
                       await Linking.openURL(url);
                     } catch (e: any) {
-                      notify("Couldn't open Maps", e?.message || "Try copying the address instead.");
+                      notify("Couldn't open Maps", friendlyError(e, "Try copying the address instead."));
                     }
                   };
                   return (

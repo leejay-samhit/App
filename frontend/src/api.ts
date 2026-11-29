@@ -366,6 +366,17 @@ const human = (s: string, status?: number) => {
   return !t || TECHNICAL.test(t) || t.length > 400 ? friendlyStatusMessage(status) : t;
 };
 
+/** For any caught error (API or local): API/network errors get the friendly
+ *  HTTP message; a plain sentence from our own code is kept; anything
+ *  technical ("undefined is not an object…") becomes the fallback. */
+export function friendlyError(e: any, fallback = "Something went wrong. Please try again."): string {
+  if (e?.response || e?.isAxiosError || e?.code === "ECONNABORTED" || e?.code === "ERR_NETWORK" || e?.message === "Network Error") {
+    return formatApiError(e);
+  }
+  const m = typeof e === "string" ? e : typeof e?.message === "string" ? e.message : "";
+  return m && m.length <= 200 && !TECHNICAL.test(m) && !/undefined|null is not|cannot read|is not a function|unexpected token|json/i.test(m) ? m : fallback;
+}
+
 export const formatApiError = (e: any): string => {
   if (e?.code === "ECONNABORTED" || e?.code === "ETIMEDOUT") {
     return "Connection timed out. Check your internet connection.";

@@ -16,7 +16,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { WebView } from "react-native-webview";
-import { api } from "../../src/api";
+import { api, friendlyError } from "../../src/api";
 import { useInfiniteList } from "../../src/use-infinite-list";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { downloadInvoicePdf, fetchInvoiceHtml } from "../../src/invoices";
@@ -204,7 +204,7 @@ export default function AdminTxns() {
       const { data } = await api.get<TxDetail>(`/transactions/${txnId}`);
       setDetail(data);
     } catch (e: any) {
-      notify("Failed to load detail", e?.response?.data?.detail || e?.message || "Try again");
+      notify("Failed to load detail", friendlyError(e, "Try again"));
     } finally {
       setDetailLoading(false);
     }
@@ -217,7 +217,7 @@ export default function AdminTxns() {
       const html = await fetchInvoiceHtml(detail.transaction.id);
       setInvoiceHtml(html);
     } catch (e: any) {
-      notify("Could not load invoice", e?.message || "Try again");
+      notify("Could not load invoice", friendlyError(e, "Try again"));
     } finally {
       setInvoiceBusy(false);
     }

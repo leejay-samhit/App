@@ -19,7 +19,7 @@
 //     items than `pageSize`, we know we hit the end.
 // This trade-off is correct for our scale (≤100k rows per collection).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, friendlyError } from "./api";
 
 export type InfiniteListOptions<TQuery extends object = object> = {
   pageSize?: number;
@@ -95,7 +95,7 @@ export function useInfiniteList<T = any, Q extends object = object>(
       hasMoreRef.current = more;
       setHasMore(more);
     } catch (e: any) {
-      setError(e?.response?.data?.detail || e?.message || "Failed to load");
+      setError(friendlyError(e, "Failed to load"));
       setItems([]);
       setHasMore(false);
       hasMoreRef.current = false;
@@ -128,7 +128,7 @@ export function useInfiniteList<T = any, Q extends object = object>(
     } catch (e: any) {
       // Swallow append errors so the list doesn't blank out — surface via
       // the visible error string but keep the existing items intact.
-      setError(e?.response?.data?.detail || e?.message || "Failed to load more");
+      setError(friendlyError(e, "Failed to load more"));
     } finally {
       setLoadingMore(false);
       loadingRef.current = false;

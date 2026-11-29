@@ -16,7 +16,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { WebView } from "react-native-webview";
-import { api, formatApiError } from "../../src/api";
+import { api, formatApiError, friendlyError } from "../../src/api";
 import { useAuth } from "../../src/auth";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { GradientCard } from "../../src/gradient-card";
@@ -77,7 +77,7 @@ export default function WalletScreen() {
       const html = await fetchInvoiceHtml(txDetail.transaction.id);
       setInvoiceHtml(html);
     } catch (e: any) {
-      notify("Could not load invoice", e?.message || "Try again");
+      notify("Could not load invoice", friendlyError(e, "Try again"));
     } finally {
       setInvoiceBusy(false);
     }

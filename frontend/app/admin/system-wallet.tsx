@@ -16,7 +16,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { api, formatApiError } from "../../src/api";
+import { api, formatApiError, friendlyError } from "../../src/api";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { CollapsibleSection } from "../../src/collapsible-section";
 import { GradientCard } from "../../src/gradient-card";
@@ -421,7 +421,7 @@ export default function AdminSystemWallet() {
         ? "This transaction type does not have a GST invoice (it's an internal ledger movement)."
         : status === 401 || status === 403
         ? "You're not authorized to view this invoice."
-        : e?.response?.data?.detail || e?.message || "Could not load invoice. Please try again.";
+        : friendlyError(e, "Could not load invoice. Please try again.");
       notify("Invoice unavailable", msg);
       setInvoiceTxnId(null);
     } finally {

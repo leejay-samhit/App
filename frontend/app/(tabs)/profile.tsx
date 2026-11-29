@@ -19,7 +19,7 @@ import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
-import { api, formatApiError } from "../../src/api";
+import { api, formatApiError, friendlyError } from "../../src/api";
 import { useAuth } from "../../src/auth";
 import { colors, radii, spacing } from "../../src/theme";
 import { ConfirmDialog } from "../../src/confirm-dialog";
@@ -134,7 +134,7 @@ export default function ProfileScreen() {
       if (turningOn) popup.success(FINGERPRINT_ON_MESSAGE, FINGERPRINT_ON_TITLE);
     } catch (e: any) {
       setBioDialog(null);
-      popup.error(e?.message || "Your device did not confirm the change.", "Fingerprint login was not changed");
+      popup.error(friendlyError(e, "Your device did not confirm the change."), "Fingerprint login was not changed");
     } finally {
       setBioBusy(false);
     }
@@ -173,7 +173,7 @@ export default function ProfileScreen() {
       const r = await api.patch("/users/me/privacy", { profile_visibility: level });
       setPrivacyVis(r.data?.profile_visibility || level);
     } catch (e: any) {
-      notify("Couldn't update", e?.response?.data?.detail || "Try again.");
+      notify("Couldn't update", friendlyError(e, "Try again."));
     } finally {
       setPrivacySaving(null);
     }

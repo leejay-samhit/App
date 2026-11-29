@@ -36,7 +36,7 @@ import { Feather, MaterialCommunityIcons, MaterialIcons } from "@expo/vector-ico
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import { useFocusEffect, useRouter } from "expo-router";
-import { api, formatApiError } from "../../src/api";
+import { api, formatApiError, friendlyError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { notify } from "../../src/notify";
 
@@ -201,7 +201,7 @@ export default function AdminShopCategories() {
       const data = `data:image/jpeg;base64,${compressed.base64}`;
       setFImage(data);
     } catch (e) {
-      notify("Couldn't pick image", String(e));
+      notify("Couldn't pick image", friendlyError(e, "Please try a different image."));
     }
   };
 

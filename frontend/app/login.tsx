@@ -18,7 +18,7 @@ import { useAuth } from "../src/auth";
 import { isScopedAdmin } from "../src/admin-roles";
 import { useBranding } from "../src/branding";
 import { colors, radii, spacing, useResponsiveContainer } from "../src/theme";
-import { formatApiError } from "../src/api";
+import { formatApiError, friendlyError } from "../src/api";
 import { GradientCard } from "../src/gradient-card";
 import { FestivalStrip } from "../src/festival-decor";
 import { GoogleSignInButton } from "../src/google-signin-button";
@@ -155,9 +155,9 @@ export default function Login() {
       setBioTries(tries);
       const left = MAX_BIO_TRIES - tries;
       if (left > 0) {
-        setError(`${e?.message || "Fingerprint login failed"} (${left} attempt${left === 1 ? "" : "s"} left)`);
+        setError(`${friendlyError(e, "Fingerprint login failed")} (${left} attempt${left === 1 ? "" : "s"} left)`);
       } else {
-        setError(`${e?.message || "Fingerprint didn't work"} — please sign in with your password.`);
+        setError(`${friendlyError(e, "Fingerprint didn't work")} — please sign in with your password.`);
         setForcePassword(true);
       }
     } finally {
@@ -188,7 +188,7 @@ export default function Login() {
               setForcePassword(true);
               setError("");
             } catch (e: any) {
-              notify("Could not switch account", e?.message || "Try again");
+              notify("Could not switch account", friendlyError(e, "Try again"));
             }
           },
         },

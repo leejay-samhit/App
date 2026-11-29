@@ -1,7 +1,7 @@
 import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
-import { api } from "./api";
+import { api, friendlyError } from "./api";
 import { notify } from "./notify";
 
 const BASE = process.env.EXPO_PUBLIC_BACKEND_URL;
@@ -44,7 +44,7 @@ export async function downloadInvoicePdf(txnId: string, invoiceNo?: string): Pro
     }
   } catch (e: any) {
     const detail = e?.response?.status === 400 ? "No invoice available for this transaction type."
-      : e?.message || "Could not download invoice";
+      : friendlyError(e, "Could not download invoice");
     notify("Invoice error", detail);
   }
 }

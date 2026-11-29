@@ -21,7 +21,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { Platform } from "react-native";
 
-import { api, formatApiError } from "../../src/api";
+import { api, formatApiError, friendlyError } from "../../src/api";
 import { colors, radii, spacing } from "../../src/theme";
 import { downloadText } from "../../src/download";
 import { notify } from "../../src/notify";
@@ -134,7 +134,7 @@ export default function VendorCatalogueBackup() {
       }
       setCheck(agg);
     } catch (e: any) {
-      notify("Couldn't read the file", formatApiError(e) || e?.message || "Please pick a .json backup file.");
+      notify("Couldn't read the file", formatApiError(e) || friendlyError(e, "Please pick a .json backup file."));
       setParsed(null);
     } finally { setBusy(""); setProgress(""); }
   }, []);

@@ -85,6 +85,9 @@ export default function ProductDetailScreen() {
     rchKind?: string; rchAccount?: string; rchState?: string; rchNetwork?: string;
   }>();
   const { user } = useAuth();
+  // Read inside load() without re-running the whole page load when the user arrives.
+  const roleRef = useRef(user?.role);
+  roleRef.current = user?.role;
   // ── Jun 2026 — INSTANT OPEN ────────────────────────────────────────────
   // The card the customer tapped already knows the name, price and cover
   // image, and stashed them in the preview cache. We seed state with that
@@ -192,8 +195,9 @@ export default function ProductDetailScreen() {
         .catch(() => setRails([]));
       setReviewStats(rRes.data?.stats || { average: 0, total: 0, breakdown: {} });
       setSaved(!!(wRes.data?.items || []).some((x: any) => x.id === id));
-      // Try to load vendor info (admin-only endpoint; ignore if non-admin user)
-      if (p?.vendor_id) {
+      // Vendor info comes from an admin-only endpoint — only admins ask for it
+      // (customers used to get a 403 on every product page).
+      if (p?.vendor_id && roleRef.current === "admin") {
         try {
           const v = await api.get<{ suggestions: any[] }>("/vendors/suggest", { params: { q: "" } });
           const found = (v.data?.suggestions || []).find((s: any) => s.id === p.vendor_id);

@@ -4,7 +4,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import Svg, { Rect, Line, Text as SvgText, Path } from "react-native-svg";
 import { useFocusEffect, useRouter } from "expo-router";
-import { api } from "../../src/api";
+import { api, friendlyError } from "../../src/api";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { useAuth } from "../../src/auth";
 import { useDoubleTapExit } from "../../src/use-double-tap-exit";
@@ -72,7 +72,7 @@ export default function AdminHome() {
       setNewToday(todayRes.data || []);
       setPendingCount((pendingRes.data || []).length);
     } catch (e: any) {
-      setError(e?.response?.data?.detail || e?.message || "Failed to load analytics");
+      setError(friendlyError(e, "Failed to load analytics"));
     }
     finally { setLoading(false); setRefreshing(false); }
   }, [period, user]);

@@ -1,0 +1,35 @@
+{
+  "summary": "Tested the photo health backend, the error envelope (live endpoints plus an in-process unit test of core/errors.py) and the frontend (buyer product page, friendly errors when 500/400/422/network failures are faked, Admin Image library Photo health card). 15 of 16 backend tests passed. The one failure: when the server hits an unhandled 500 or 503, the response has no X-Request-ID header. Everything in the frontend that was requested works. No deprecated Expo packages (expo-av, expo-barcode-scanner, expo-background-fetch) were found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "ANY (unhandled exception path, core/errors.py:116-123)", "issue": "Unhandled 500/503 responses have NO X-Request-ID header. The body's error.request_id is set. Cause: Starlette runs the Exception handler in ServerErrorMiddleware, which sits outside the @app.middleware('http') layer that adds the header. When call_next raises, line 95 never runs. Fix: in _unhandled, return JSONResponse(..., headers={'X-Request-ID': request_id_var.get()}). Same root cause, low impact: these responses also skip CORSMiddleware. Same-origin web preview and native apps are not affected."},
+      {"endpoint": "core/photo_health.py:_body", "issue": "Notification wording is not pluralised, e.g. '1 failed photo links'. The card says '(+N today)' but new_24h counts the last 24 hours, not the calendar day."},
+      {"endpoint": "POST /api/admin/image-library/health/run", "issue": "Every manual run saves a 'manual-*' row in photo_health_reports, and GET 'latest' picks the newest completed row. A manual run therefore hides the last scheduled 9 AM / 8 PM summary on the card. This is probably fine; flagged only for awareness."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Product page load", "issue": "Minor perf: GET /products/{id}, /reviews and /rails are each called twice on open. Cause: the load useCallback depends on user?.role, so it runs again once the user finishes loading (app/product/[id].tsx:206).", "affected_testIDs": []}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter149_photo_health_errors.py", "/app/backend/tests/test_iter149_errors_unit.py", "/app/test_reports/pytest/iter149.xml"],
+  "action_items": [
+    "core/errors.py _unhandled: add headers={'X-Request-ID': request_id_var.get()} to the JSONResponse so 500/503 also carry X-Request-ID (rerun tests/test_iter149_errors_unit.py).",
+    "Optional: pluralise the photo health notification text and say 'last 24h' instead of 'today'."
+  ],
+  "critical_code_review_comments": [
+    "photo_health.run stores str(e)[:300] in the report's 'error', and GET /health returns it in history. It is admin-only, but a raw DB message could reach the screen. Consider passing it through errors._mask or a generic sentence.",
+    "Broken-product check only covers /api/img/ refs; external URLs that 404 (e.g. product 05983515 images[1]) show up only under failed links, which matches the design."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter149_photo_health_errors.py", "/app/backend/tests/test_iter149_errors_unit.py"],
+  "success_rate": {"backend": "94% (15/16)", "frontend": "100%"},
+  "seed_data_creation": "None. Two manual 'on demand' rows were added to photo_health_reports (one from pytest, one from the UI Check now button). These are report rows, not business data. No notifications were created and products, image_library and product_image_files counts did not change.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin password: env ADMIN_PASSWORD. Buyer password: parsed from /app/memory/test_credentials.md. The frontend .env key is EXPO_PUBLIC_BACKEND_URL (EXPO_BACKEND_URL is missing). Product with a vendor_id for the vendors/suggest check: 401f3c2b-362a-4cfe-9d25-1e432f7ab97e. Buyer login lands on /verify-mobile, but the session works. Verified: buyer product view made 0 vendors/suggest calls; admin made 1. Faked 500 HTML / stack-trace responses on notifications, admin analytics and image-library health all showed 'Something went wrong. Please try again shortly.' Login showed friendly text for faked E11000 400, legacy 422 (field names) and a network abort.",
+  "rca_of_issue": "Missing X-Request-ID on 500: reproduced with a TestClient app using core.errors.install and a route that raises KeyError. The body is correct and has no leaks, but the response headers have no X-Request-ID."
+}

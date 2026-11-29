@@ -17,6 +17,7 @@
  * fit on the first try — no in-app crop screen.
  */
 import * as ImagePicker from "expo-image-picker";
+import { friendlyError } from "./api";
 import * as ImageManipulator from "expo-image-manipulator";
 import { Alert, Platform } from "react-native";
 import { notify } from "./notify";
@@ -95,7 +96,7 @@ export async function pickAndFitImage(
     const asset = r.assets[0];
     return await fitToTarget(asset.uri, target, asset.width, asset.height, fitMode);
   } catch (e: any) {
-    notify("Couldn't load image", e?.message || "Try a different file.");
+    notify("Couldn't load image", friendlyError(e, "Try a different file."));
     return null;
   }
 }
@@ -142,7 +143,7 @@ export async function pickAndFitImages(
     }
     return out;
   } catch (e: any) {
-    notify("Couldn't load images", e?.message || "Try a different file.");
+    notify("Couldn't load images", friendlyError(e, "Try a different file."));
     return [];
   }
 }

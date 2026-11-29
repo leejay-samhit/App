@@ -29,7 +29,7 @@ import {
 import { Feather } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
-import { api, formatApiError, resolveImageUrl } from "./api";
+import { api, formatApiError, resolveImageUrl, friendlyError } from "./api";
 import { colors, radii } from "./theme";
 import { CategoryPicker } from "./category-picker";
 import { clampCashbackPct, cashbackAmount, MAX_CASHBACK_PCT } from "./cashback";
@@ -978,8 +978,7 @@ export function RichProductEditor({
       setImgPickerResolvedQuery(r.data?.resolved_query || q);
       if (items.length === 0) setImgPickerErr("No results — try a simpler English term.");
     } catch (err: any) {
-      const detail = err?.response?.data?.detail;
-      setImgPickerErr(typeof detail === "string" ? detail : "Search failed. Try again.");
+      setImgPickerErr(friendlyError(err, "Search failed. Try again."));
     } finally { setImgPickerBusy(false); }
   };
 
@@ -1051,8 +1050,7 @@ export function RichProductEditor({
         setImgPickerSelected(new Set());
       }
     } catch (err: any) {
-      const detail = err?.response?.data?.detail;
-      setImgPickerErr(typeof detail === "string" ? detail : "Download failed. Please try again.");
+      setImgPickerErr(friendlyError(err, "Download failed. Please try again."));
     } finally { setImgPickerBusy(false); }
   };
 

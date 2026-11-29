@@ -22,6 +22,7 @@
  *   let the user type pincode/state/district/city manually.
  */
 import React, { useState } from "react";
+import { friendlyError } from "./api";
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, Linking } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { captureCurrentPlace } from "./capture-location";
@@ -85,7 +86,7 @@ export function LocationPicker({ value, onChange, title = "Location", hint, extr
         );
       }
     } catch (e: any) {
-      notify("Couldn't capture location", e?.message || "Please try again.");
+      notify("Couldn't capture location", friendlyError(e, "Please try again."));
     } finally { setBusy(false); }
   };
 

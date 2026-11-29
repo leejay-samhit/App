@@ -8307,6 +8307,9 @@ async def on_startup():
     asyncio.create_task(_backup_scheduler())
     # Money-flow drift auto-check (every 5 min)
     asyncio.create_task(_money_flow_checker())
+    # Photo health summary for admins at 09:00 and 20:00 IST.
+    from core import photo_health as _photo_health
+    asyncio.create_task(_photo_health.scheduler())
 
 
 class _SkipMigration(Exception):

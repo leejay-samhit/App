@@ -2,7 +2,7 @@ import { Platform } from "react-native";
 // Use legacy API for cacheDirectory/writeAsStringAsync/EncodingType — still supported in v55.
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
-import { getAuthToken, api } from "./api";
+import { getAuthToken, api, friendlyError } from "./api";
 import { notify } from "./notify";
 
 const BASE_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
@@ -143,7 +143,7 @@ export async function downloadServerFile(opts: {
       setTimeout(() => { try { window.URL.revokeObjectURL(href); } catch {} }, 1500);
       return { ok: true, bytes: blob.size };
     } catch (e: any) {
-      notify("Download failed", e?.message || "Could not download the file.");
+      notify("Download failed", friendlyError(e, "Could not download the file."));
       return { ok: false };
     }
   }
@@ -193,7 +193,7 @@ export async function downloadServerFile(opts: {
       }
       return { ok: true, path: dest, bytes: saved, verified: !!promised };
     } catch (e: any) {
-      lastError = e?.message || "Could not save the file.";
+      lastError = friendlyError(e, "Could not save the file.");
     }
   }
   notify(
@@ -242,7 +242,7 @@ export async function downloadText(opts: {
       }, 1500);
       return { ok: true, method: "browser" };
     } catch (e: any) {
-      notify("Download failed", e?.message || "Could not start the file download.");
+      notify("Download failed", friendlyError(e, "Could not start the file download."));
       return { ok: false, method: "browser" };
     }
   }
@@ -263,7 +263,7 @@ export async function downloadText(opts: {
     }
     return { ok: true, method: "share", path };
   } catch (e: any) {
-    notify("Save failed", e?.message || "Could not save the export.");
+    notify("Save failed", friendlyError(e, "Could not save the export."));
     return { ok: false, method: "share" };
   }
 }

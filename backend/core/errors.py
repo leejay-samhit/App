@@ -120,4 +120,5 @@ def install(app: FastAPI) -> None:
                   type(exc).__name__, _mask("".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-3000:]))
         request.state.error_logged = True
         await record(request, status, 0, exc)
-        return JSONResponse(envelope(status, MESSAGES[status]), status_code=status)
+        return JSONResponse(envelope(status, MESSAGES[status]), status_code=status,
+                            headers={"X-Request-ID": request_id_var.get()})

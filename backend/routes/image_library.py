@@ -365,6 +365,29 @@ async def jobs(_: Dict[str, Any] = Depends(ADMIN)):
     return {"jobs": st["history"]}
 
 
+# ── Photo health (twice-daily summary) ─────────────────────────────
+
+@router.get("/admin/image-library/health")
+async def photo_health_reports(_: Dict[str, Any] = Depends(ADMIN)):
+    from core import photo_health
+    rows = await db[photo_health.REPORTS].find({}).sort("started_at", -1).limit(14).to_list(14)
+    for r in rows:
+        r["slot"] = r.pop("_id")
+    return {"latest": next((r for r in rows if r.get("status") == "completed"), None), "history": rows,
+            "schedule": [s[2] for s in photo_health.SLOTS], "timezone": "Asia/Kolkata"}
+
+
+@router.post("/admin/image-library/health/run")
+async def photo_health_run_now(admin: Dict[str, Any] = Depends(ADMIN)):
+    """Run the checks now for this admin's screen (no notifications sent)."""
+    from core import photo_health
+    r = await photo_health.run(f"manual-{int(time.time())}-{admin['id'][:8]}", "on demand", notify=False)
+    if not r or r.get("status") != "completed":
+        raise HTTPException(503, (r or {}).get("error") or "The photo health check could not finish. Please try again.")
+    r["slot"] = r.pop("_id")
+    return r
+
+
 # ── Storage management (read-only reports) ─────────────────────────
 
 ORPHAN_GRACE_DAYS = 7

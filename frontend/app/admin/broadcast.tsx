@@ -30,7 +30,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
-import { api, formatApiError } from "../../src/api";
+import { api, formatApiError, friendlyError } from "../../src/api";
 import { useAuth } from "../../src/auth";
 import { colors, radii, spacing } from "../../src/theme";
 import { notify } from "../../src/notify";
@@ -134,7 +134,7 @@ export default function AdminBroadcastScreen() {
       const mime = a.mimeType || "image/jpeg";
       setImageDataUrl(`data:${mime};base64,${a.base64}`);
     } catch (_e: any) {
-      notify("Couldn't attach image", _e?.message || "Try again.");
+      notify("Couldn't attach image", friendlyError(_e, "Try again."));
     }
   };
 

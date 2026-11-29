@@ -6,6 +6,7 @@ import { api, formatApiError } from "../api";
 import { colors, spacing } from "../theme";
 import { fmtBytes, num, ui } from "./ui";
 import { RegistrationPanel } from "./registration-panel";
+import { HealthCard } from "./health-card";
 
 type Card = { k: string; label: string; value: string; hint: string; icon: any; tone?: string };
 
@@ -76,6 +77,7 @@ export function OverviewTab({ onOpenReview }: { onOpenReview: () => void }) {
           </View>
         ))}
       </View>
+      <HealthCard />
       <RegistrationPanel onChanged={load} />
     </View>
   );

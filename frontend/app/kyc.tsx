@@ -16,7 +16,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { api, formatApiError } from "../src/api";
+import { api, formatApiError, friendlyError } from "../src/api";
 import { colors, radii, spacing } from "../src/theme";
 import { pickFromLibrary, takePhoto } from "../src/imagePick";
 import { useSecureScreen } from "../src/use-secure-screen";
@@ -100,7 +100,7 @@ export default function UserKYC() {
       const b64 = await fn();
       if (b64) setImages((p) => ({ ...p, [slot]: b64 }));
     } catch (e: any) {
-      notify("Error", e?.message || "Could not load image");
+      notify("Error", friendlyError(e, "Could not load image"));
     }
   };
 

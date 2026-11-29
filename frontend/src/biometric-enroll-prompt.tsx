@@ -12,6 +12,7 @@
  *     email + password path stays exactly as it was.
  */
 import React, { useEffect, useState } from "react";
+import { friendlyError } from "./api";
 import {
   View, Text, StyleSheet, Modal, TouchableOpacity, ActivityIndicator,
 } from "react-native";
@@ -55,7 +56,7 @@ export function BiometricEnrollPrompt() {
       // Shown only after the device confirmed the fingerprint AND the key was saved.
       popup.success(FINGERPRINT_ON_MESSAGE, FINGERPRINT_ON_TITLE);
     } catch (e: any) {
-      popup.error(e?.message || "Please try again from Profile.", "Fingerprint login was not turned on");
+      popup.error(friendlyError(e, "Please try again from Profile."), "Fingerprint login was not turned on");
     } finally {
       setBusy(false);
     }
