@@ -42,6 +42,16 @@ type Props = {
   testID?: string;
 };
 
+// Nov 2026 — URIs this session has already painted once. When a shopper
+// opens a product and presses Back, Android re-attaches the Shop's native
+// image views and the platform image loader re-runs its load for each one
+// (onLoadStart again, served from its cache). This component used to treat
+// that like a first load: it drew the loading overlay over the photo and
+// Android faded the photo in from blank over 300 ms, so every card flashed
+// empty on return. A photo we have already shown now reappears at once
+// with no overlay and no fade. First loads are unchanged.
+const shownUris = new Set<string>();
+
 function ProductImageBase({
   uri,
   name,
@@ -54,13 +64,14 @@ function ProductImageBase({
   const resolved = resolveImageUrl(typeof uri === "string" ? uri : "");
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
-  const [loading, setLoading] = useState(!!resolved);
+  const seen = !!resolved && shownUris.has(resolved);
+  const [loading, setLoading] = useState(!!resolved && !seen);
 
   // Reset whenever the row is recycled onto a different product.
   useEffect(() => {
     setAttempt(0);
     setFailed(false);
-    setLoading(!!resolved);
+    setLoading(!!resolved && !shownUris.has(resolved));
   }, [resolved]);
 
   const onError = useCallback(() => {
@@ -78,8 +89,14 @@ function ProductImageBase({
   // Stable identities: react-native-web's <Image> re-runs its load effect
   // whenever these callbacks change, so inline arrows caused an infinite
   // onLoadStart -> setLoading loop ("Maximum update depth exceeded").
-  const onLoadStart = useCallback(() => setLoading(true), []);
-  const onLoad = useCallback(() => { setLoading(false); setFailed(false); }, []);
+  const onLoadStart = useCallback(() => {
+    if (!shownUris.has(resolved)) setLoading(true);
+  }, [resolved]);
+  const onLoad = useCallback(() => {
+    if (resolved) shownUris.add(resolved);
+    setLoading(false);
+    setFailed(false);
+  }, [resolved]);
 
   if (!resolved || failed) {
     return (
@@ -104,6 +121,9 @@ function ProductImageBase({
         source={{ uri: src }}
         style={[style as any, styles.fill]}
         resizeMode={resizeMode}
+        // Android-only prop: keep the normal fade for a first load, none
+        // for a photo that is coming back from cache.
+        fadeDuration={seen ? 0 : undefined}
         onLoadStart={onLoadStart}
         onLoad={onLoad}
         onError={onError}

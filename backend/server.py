@@ -656,6 +656,8 @@ async def logout(
                 {"id": user["id"]},
                 {"$unset": {"active_session_id": "", "active_session_ids": ""}},
             )
+            from routes.chat import manager as _chat_manager
+            _chat_manager.kick(user["id"])
     except Exception:
         pass
     return {"ok": True}
@@ -5525,6 +5527,9 @@ async def admin_block_user(user_id: str, payload: BlockRequest, admin: Dict[str,
         }},
     )
     await _audit_log(admin, "user.block", "user", user_id, {"reason": payload.reason})
+    # Close the blocked account's live chat sockets now, not at the next check.
+    from routes.chat import manager as _chat_manager
+    _chat_manager.kick(user_id)
     return {"ok": True}
 
 

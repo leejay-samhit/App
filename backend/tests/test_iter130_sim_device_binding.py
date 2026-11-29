@@ -317,8 +317,10 @@ def test_13_admin_list_masked_and_revoke():
     B = S["B"]
     assert requests.post(f"{API}/admin/binding/devices/{B['device_id']}/revoke", headers=S["admin"], json={}, timeout=30).status_code == 200
     r = requests.post(f"{API}/sim-binding/heartbeat", headers=h(S["u1"], B), json={"reading": reading((FP_B1, 0))}, timeout=30)
-    assert r.status_code == 403
-    assert chat_write(S["u1"], B).status_code == 403
+    # Nov 2026 — a revoked device's login session is signed out too (401);
+    # before that change the device was only refused (403).
+    assert r.status_code in (401, 403)
+    assert chat_write(S["u1"], B).status_code in (401, 403)
     assert MDB.binding_audit.find_one({"device_id": B["device_id"], "event": "device.revoked"})
 
 

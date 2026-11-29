@@ -249,7 +249,10 @@ async def register_device(user: Dict[str, Any], installation_id: str, platform: 
 
 
 async def revoke_device(device_id: str, actor: Dict[str, Any], reason: str,
-                        owner_id: Optional[str] = None) -> bool:
+                        owner_id: Optional[str] = None, keep_sid: str = "") -> bool:
+    """Remove a device. Nov 2026 — the login session that registered it is
+    signed out too (its chat socket closes), unless it is the session doing
+    the removing; before, a removed phone stayed signed in."""
     q: Dict[str, Any] = {"id": device_id, "status": "active"}
     if owner_id:
         q["user_id"] = owner_id
@@ -260,7 +263,13 @@ async def revoke_device(device_id: str, actor: Dict[str, Any], reason: str,
     if not row:
         return False
     await invalidate_sim(row["user_id"], device_id, "device_revoked")
-    await audit(row["user_id"], device_id, "device.revoked", reason[:120], actor_id=actor.get("id"))
+    sid = row.get("session_id") or ""
+    signed_out = bool(sid and sid != keep_sid)
+    if signed_out:
+        from core.security import revoke_session
+        await revoke_session(row["user_id"], sid)
+    await audit(row["user_id"], device_id, "device.revoked", reason[:120], actor_id=actor.get("id"),
+                details={"session_signed_out": signed_out})
     return True
 
 
@@ -521,3 +530,6 @@ async def ensure_indexes() -> None:
     await db.sim_device_bindings.create_index([("user_id", 1), ("device_id", 1), ("status", 1)])
     await db.binding_audit.create_index([("user_id", 1), ("at", -1)])
     await db.binding_audit.create_index("at")
+    # Chat socket connect tickets (single use, removed by Mongo after expiry).
+    await db.ws_tickets.create_index("hash", unique=True)
+    await db.ws_tickets.create_index("expire_on", expireAfterSeconds=0)

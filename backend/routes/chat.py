@@ -21,13 +21,15 @@ Collections:
 """
 from __future__ import annotations
 import asyncio
+import hashlib
 import json
+import secrets
 import logging
 import re
 import time
 import uuid
 from datetime import datetime, timezone, timedelta
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect, Query
@@ -35,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from core.config import JWT_SECRET, JWT_ALGORITHM
 from core.db import db
-from core.security import get_current_user
+from core.security import get_current_user, session_active
 from routes.push import send_push
 
 logger = logging.getLogger(__name__)
@@ -241,12 +243,68 @@ async def _find_or_create_thread(a: str, b: str) -> Dict[str, Any]:
 
 _VIEWING_TTL_SECONDS = 60  # heartbeat is 20s, so a live reader always refreshes in time
 
+# Nov 2026 — WebSocket hardening limits.
+WS_TICKET_TTL_SECONDS = 60          # a connect ticket must be used within a minute
+WS_MAX_FRAME_BYTES = 4096           # client frames are pings / "viewing" notes only
+WS_MAX_FRAMES_PER_MINUTE = 60       # heartbeat is 3/min; anything far above is abuse
+WS_REVALIDATE_SECONDS = 60          # re-check session / block state this often
+WS_MAX_SOCKETS_PER_USER = 5
+
+
+async def _safe_close(ws: WebSocket, code: int) -> None:
+    try:
+        await ws.close(code=code)
+    except Exception:
+        pass
+
+
+def _ticket_hash(ticket: str) -> str:
+    return hashlib.sha256(ticket.encode()).hexdigest()
+
+
+async def _ws_identity(ticket: Optional[str], token: Optional[str]) -> Optional[Dict[str, str]]:
+    """Who is this socket? A one-time ticket (current app) or, for apps
+    already installed, an access token — both get the full session checks."""
+    user_id, sid = None, ""
+    if ticket:
+        row = await db.ws_tickets.find_one_and_update(
+            {"hash": _ticket_hash(ticket), "used": False,
+             "expires_at": {"$gt": datetime.now(timezone.utc).isoformat()}},
+            {"$set": {"used": True, "used_at": datetime.now(timezone.utc).isoformat()}},
+        )
+        if not row:
+            return None
+        user_id, sid = row["user_id"], row.get("sid") or ""
+    elif token:
+        try:
+            payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        except Exception:
+            return None
+        if payload.get("type") != "access" or not payload.get("sub"):
+            return None
+        user_id, sid = payload["sub"], payload.get("sid") or ""
+    else:
+        return None
+    if not await _ws_still_allowed(user_id, sid):
+        return None
+    return {"user_id": user_id, "sid": sid}
+
+
+async def _ws_still_allowed(user_id: str, sid: str) -> bool:
+    u = await db.users.find_one(
+        {"id": user_id}, {"_id": 0, "is_blocked": 1, "active_session_ids": 1, "active_session_id": 1},
+    )
+    return bool(u) and not u.get("is_blocked") and session_active(u, sid or None)
+
 
 class _ConnectionManager:
     """In-process registry of active WebSocket connections keyed by user_id."""
 
     def __init__(self) -> None:
-        self._conns: Dict[str, Set[WebSocket]] = {}
+        # user_id → {socket: session id}, in connect order (dicts keep it),
+        # so the oldest socket is the one dropped at the cap and signing one
+        # device out closes only that device's socket.
+        self._conns: Dict[str, Dict[WebSocket, str]] = {}
         # user_id → thread_id the user currently has OPEN on screen. Used to
         # decide whether a phone push would be redundant. A socket being
         # merely connected is NOT enough: on Android the app keeps a live
@@ -256,17 +314,34 @@ class _ConnectionManager:
         # When that claim was last refreshed (see is_viewing).
         self._viewing_at: Dict[str, float] = {}
 
-    async def connect(self, user_id: str, ws: WebSocket) -> None:
+    async def connect(self, user_id: str, ws: WebSocket, sid: str = "") -> None:
         await ws.accept()
-        self._conns.setdefault(user_id, set()).add(ws)
+        conns = self._conns.setdefault(user_id, {})
+        # Cap sockets per user: the oldest extra ones are closed, so a leaked
+        # token cannot open hundreds of listeners.
+        while len(conns) >= WS_MAX_SOCKETS_PER_USER:
+            old = next(iter(conns))
+            self.disconnect(user_id, old)
+            asyncio.ensure_future(_safe_close(old, 4408))
+        conns[ws] = sid
 
     def disconnect(self, user_id: str, ws: WebSocket) -> None:
         s = self._conns.get(user_id)
         if not s:
             return
-        s.discard(ws)
+        s.pop(ws, None)
         if not s:
             self._conns.pop(user_id, None)
+
+    def kick(self, user_id: str, sid: Optional[str] = None, code: int = 4401) -> int:
+        """Close a user's sockets now (all, or only those of one session)."""
+        closed = 0
+        for ws, ws_sid in list(self._conns.get(user_id, {}).items()):
+            if sid is None or ws_sid == sid:
+                self.disconnect(user_id, ws)
+                asyncio.ensure_future(_safe_close(ws, code))
+                closed += 1
+        return closed
 
     async def send_to(self, user_ids: List[str], payload: Dict[str, Any]) -> None:
         for uid in user_ids:
@@ -1352,55 +1427,108 @@ async def delete_for_everyone(msg_id: str, user: Dict[str, Any] = Depends(get_cu
 
 # ============== WebSocket ==============
 
+@router.post("/chat/ws-ticket")
+async def chat_ws_ticket(user: Dict[str, Any] = Depends(get_current_user)):
+    """One-time, 60-second ticket for opening the chat socket.
+
+    Nov 2026 — the socket used to take the access token in its URL, where
+    proxies and access logs keep it. The ticket is useless once used or
+    after a minute, and only its hash is stored."""
+    ticket = secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    await db.ws_tickets.insert_one({
+        "hash": _ticket_hash(ticket),
+        "user_id": user["id"],
+        "sid": str(user.get("_sid") or ""),
+        "used": False,
+        "created_at": now.isoformat(),
+        "expires_at": (now + timedelta(seconds=WS_TICKET_TTL_SECONDS)).isoformat(),
+        # TTL index removes old tickets automatically.
+        "expire_on": now + timedelta(seconds=WS_TICKET_TTL_SECONDS),
+    })
+    return {"ticket": ticket, "expires_in": WS_TICKET_TTL_SECONDS}
+
+
 @router.websocket("/ws/chat")
-async def websocket_chat(ws: WebSocket, token: str = Query(...)):
-    """Real-time delivery channel. Auth: pass JWT as ?token=. The server only
-    needs to know which user_id the socket belongs to; all sending happens
-    server-side from REST handlers."""
-    try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-        user_id = payload.get("sub")
-        if not user_id or payload.get("type") != "access":
-            await ws.close(code=4401)
-            return
-    except Exception:
+async def websocket_chat(ws: WebSocket, ticket: Optional[str] = Query(None),
+                         token: Optional[str] = Query(None)):
+    """Real-time delivery channel. Auth: ?ticket= from POST /chat/ws-ticket
+    (older installed apps may still pass ?token=). The server only needs to
+    know which user the socket belongs to; all sending happens server-side
+    from REST handlers.
+
+    Nov 2026 hardening: signed-out sessions, blocked accounts and revoked
+    devices are refused at connect AND closed while connected (instantly on
+    this server, within a minute everywhere); frames are size and rate
+    limited; at most 5 sockets per account."""
+    ident = await _ws_identity(ticket, token)
+    if not ident:
+        # Accept first so the client actually receives the 4401 code
+        # (closing before accept is only a refused handshake, code 1006).
+        await ws.accept()
         await ws.close(code=4401)
         return
-    await manager.connect(user_id, ws)
+    user_id, sid = ident["user_id"], ident["sid"]
+    await manager.connect(user_id, ws, sid)
     # Track presence — bump last_seen_at on connect AND disconnect so the
     # "Last seen N min ago" string is always fresh.
     try:
         await db.users.update_one({"id": user_id}, {"$set": {"last_seen_at": _now()}})
     except Exception:
         pass
+    last_check = time.monotonic()
+    window_start, frames = time.monotonic(), 0
     try:
         # Send a hello so the client can confirm connection
         await ws.send_json({"type": "hello", "user_id": user_id})
         while True:
-            # We don't expect inbound client messages for now (REST handles
-            # sending). Keep the socket alive — any inbound is treated as a
-            # ping/heartbeat.
+            # Inbound frames are only pings and "viewing" notes (REST handles
+            # sending). Wake up at least every revalidation period so a
+            # signed-out session is closed even if the client is silent.
             try:
-                msg = await ws.receive_text()
-                # Any inbound frame proves the app is alive; refresh the
-                # "reading thread X" claim so is_viewing() stays accurate
-                # without the client having to re-announce it.
-                manager.touch_viewing(user_id)
-                if msg == "ping":
-                    await ws.send_text("pong")
-                    continue
-                # {"type":"viewing","thread_id":"…"|null} — the app tells us
-                # which thread is on screen so we don't push a message the
-                # user is already reading.
-                try:
-                    data = json.loads(msg)
-                except Exception:
-                    data = None
-                if isinstance(data, dict) and data.get("type") == "viewing":
-                    manager.set_viewing(user_id, data.get("thread_id") or None)
+                msg = await asyncio.wait_for(ws.receive_text(), timeout=WS_REVALIDATE_SECONDS)
+            except asyncio.TimeoutError:
+                msg = None
             except WebSocketDisconnect:
                 break
-    except WebSocketDisconnect:
+            except Exception:
+                # Binary or malformed frame — not something this channel takes.
+                await _safe_close(ws, 1003)
+                break
+            now_m = time.monotonic()
+            if now_m - last_check >= WS_REVALIDATE_SECONDS:
+                last_check = now_m
+                if not await _ws_still_allowed(user_id, sid):
+                    await _safe_close(ws, 4401)
+                    break
+            if msg is None:
+                continue
+            if len(msg) > WS_MAX_FRAME_BYTES:
+                await _safe_close(ws, 1009)
+                break
+            if now_m - window_start >= 60:
+                window_start, frames = now_m, 0
+            frames += 1
+            if frames > WS_MAX_FRAMES_PER_MINUTE:
+                await _safe_close(ws, 1008)
+                break
+            # Any inbound frame proves the app is alive; refresh the
+            # "reading thread X" claim so is_viewing() stays accurate.
+            manager.touch_viewing(user_id)
+            if msg == "ping":
+                await ws.send_text("pong")
+                continue
+            # {"type":"viewing","thread_id":"…"|null} — the app tells us
+            # which thread is on screen so we don't push a message the
+            # user is already reading.
+            try:
+                data = json.loads(msg)
+            except Exception:
+                data = None
+            if isinstance(data, dict) and data.get("type") == "viewing":
+                tid = data.get("thread_id")
+                manager.set_viewing(user_id, tid[:64] if isinstance(tid, str) and tid else None)
+    except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
         manager.disconnect(user_id, ws)

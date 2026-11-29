@@ -1,0 +1,41 @@
+{
+  "summary": "Retest of the HIGH bug from iteration_137: tapping a product while the category grid is still scrolling, then pressing Back, leaves the grid blank. Fix under test: the new useListWindowRestore hook. Frontend only, web preview at 390x844, testbuyer@test.com, geolocation 13.7484,79.7027, the same INJECT_JS client-side image URLs and the same mid-scroll repro on /shop-category/Women. RESULT: FAIL, the bug still reproduces. On a normal network, 10 product opens gave 6 blank grids, 1 partial (2 of 6 cards) and 3 OK. On slow 3G, 3 opens gave 2 blank and 1 partial. The grid looks right for the first ~55-110 ms after Back because the old cells are still shown. It then collapses to the initial window (12 then 22 cards from product index 0) and stays blank until the user scrolls up. At the bottom of the loaded list it cannot scroll further down, so 3 of 13 normal-network taps landed on empty space. Root cause, proven: the hook never replays the scroll in the failing case. Tapped 0 ms after the last wheel: 3/3 broken, 0 synthetic scroll events dispatched. Tapped 250 ms after the last wheel: 3/3 OK, 1 synthetic scroll event dispatched. Regression re-confirm: PASS. 3 products tapped after scrolling stopped (2 via browser Back, 1 via product-back-btn) showed 6/6 cards painted at 100 ms, 0 spinners, 0 placeholders and 0 /api/img requests in 3 s. Scroll was kept exactly (0, 540, 1080), so the nudge does not move the list. Shop home Back after scrolling stopped: PASS (5/5 images painted, scrollTop 958 to 958, 0 image requests). Shop -> Services -> Shop: no image re-requests (0), but the Shop home unmounts and comes back at scrollTop 0 (958 before). This is an older bug, not caused by this fix.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "frontend/src/use-list-window-restore.ts (used by app/(tabs)/shop-category/[name].tsx:330 and src/shop-home.tsx:729)",
+        "issue": "STILL REPRODUCES: blank grid after mid-scroll tap then Back. 6/10 blank and 1/10 partial on a normal network; 2/3 blank and 1/3 partial on slow 3G. Exact cause: react-native-web ScrollViewBase.js:91-118 fires a scroll-end onScroll 100 ms after the last DOM scroll event, using the persisted event. normalizeScrollEvent (lines 17-30) reads e.target.scrollTop lazily. When the tap opens /product within that 100 ms, the category scene is already display:none, so scrollTop and clientHeight read 0. Measured on the hidden node: {st:0, ch:0}. That phantom onScroll with contentOffset.y=0 does two things. (a) It sets VirtualizedList _scrollMetrics.offset=0, so the window resets to the top rows. The frozen scene commits this about 110 ms after Back. (b) It sets the hook's offset.current=0, so on focus `if (y <= 0) return;` (line 32) skips the replay. Evidence: tapping 0 ms after the last wheel gave 0 synthetic scroll events and 3/3 broken; tapping 250 ms after gave 1 synthetic event and 3/3 OK. Screenshots: /app/.screenshots/i138_blank_{2,3,4,6,7,10,13}.jpeg, i138_probe_blank_2.png.",
+        "testID": "product-open-<id>",
+        "priority": "HIGH"
+      },
+      {
+        "component": "app/(tabs)/shop.tsx:78-79 + app/(tabs)/services.tsx (re-export)",
+        "issue": "Older bug, not a regression. Shop -> Services -> Shop unmounts ShopHome: the old scroll node is isConnected=false, and Shop comes back at scrollTop 0 instead of 958. Both tab screens render the same component, which switches on the global usePathname(). So while /services is shown, the hidden Shop tab also flips to 'services' mode and drops <ShopHome/>. Images came from cache (0 /api/img requests), but scroll position and list state are lost.",
+        "testID": "home-cat-all",
+        "priority": "MEDIUM"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/tests/iter138_midscroll_retest.py", "/app/tests/iter138_probe.py", "/app/tests/iter137_midscroll_repro.py", "/app/tests/iter136_shop_back_helpers.py"],
+  "action_items": [
+    "HIGH, use-list-window-restore.ts: (1) In onScroll, ignore events from a hidden list: `if (!focused.current || e.nativeEvent.layoutMeasurement.height === 0) return;`. Track focused.current with the same useFocusEffect: true on focus, false in cleanup. (2) On web, do NOT gate the replay on the tracked offset. In the rAF, read `const node = list.getScrollableNode(); if (node && node.scrollTop > 0) node.dispatchEvent(new Event('scroll'));`. Repeat it once about 200 ms later (setTimeout, cleared in cleanup) so it also lands after the frozen scene commits its stale offset-0 window, which arrives about 110 ms after Back. ScrollViewBase reads the real scrollTop from the dispatched event, which corrects the poisoned _scrollMetrics; iter137 manually showed that a same-offset dispatched scroll restores the grid within 500 ms. (3) Native: keep the +1/-1 scrollToOffset, but use the guarded offset from (1).",
+    "Retest with /app/tests/iter138_midscroll_retest.py (login_and_open_women + midscroll_try; it polls for 2.5 s, so the stale first frame no longer reads as a pass). Pass = final inView > 0 in every try and inDom never collapses to 12/22 from product index 0.",
+    "MEDIUM (older bug): Services and Shop share one component keyed on the global usePathname(), so switching to Services unmounts ShopHome. Use the route name or a prop instead, for example services.tsx renders <ShopScreen mode='services'/>, so the hidden Shop tab keeps its ShopHome and scroll."
+  ],
+  "critical_code_review_comments": [
+    "use-list-window-restore.ts:25-27: onScroll trusts every event. On web the delayed scroll-end event arrives after the scene is hidden and reads 0, which is exactly the case the hook was written for.",
+    "use-list-window-restore.ts:31-32: the web branch does not need the tracked offset at all; reading node.scrollTop at focus time is more robust.",
+    "The header comment (lines 6-8) says no scroll event fires on return. Correct, but the missing piece is the phantom 0-offset event fired while hidden, which both resets the window and disables the hook."
+  ],
+  "updated_files": ["/app/tests/iter138_midscroll_retest.py", "/app/tests/iter138_probe.py"],
+  "success_rate": {"backend": "N/A", "frontend": "Targeted bug not fixed: 7/10 broken on a normal network (6 blank, 1 partial), 3/3 on slow 3G. Regression checks 100%: 3/3 settled products, shop home Back, product-back-btn. Tab switch: images OK, scroll lost (older bug)."},
+  "seed_data_creation": "None. Image URLs injected client-side only; no DB changes.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use h = {}; exec(open('/app/tests/iter138_midscroll_retest.py').read(), h); await h['login_and_open_women'](page); then loop await h['midscroll_try'](page, n). iter138_probe.py PROBE_* JS logs synthetic (isTrusted=false) scroll events after Back; that is the direct signal that the hook fired. The tap delay decides the outcome: 0 ms after the last wheel reproduces, 250 ms does not. The shop home at this location is short (scrollHeight ~1600), so the mid-scroll bug cannot be reproduced there; test it on /shop-category/Women. Recover a blank grid with wheel(0,-30); the list is often at max scroll.",
+  "rca_of_issue": "Repro: on /shop-category/Women, 3x wheel 900 at 60 ms, wheel 300, click (100,450) at once, wait 1.5 s, Back, wait 2.5 s; the grid is blank. Mechanism: RN-web ScrollViewBase schedules handleScrollEnd 100 ms after the last scroll and reads e.target.scrollTop lazily. The product push hides the tabs scene (display:none) inside that 100 ms, so onScroll gets y=0. VirtualizedList then windows to the top rows, committed when the frozen scene shows again (~110 ms after Back), and the hook's offset becomes 0, so its focus replay returns early. The browser keeps the real scrollTop, so no rendered row is on screen and no further scroll event comes. Mitigation: ignore scroll events while hidden or blurred, and on web replay a scroll from node.scrollTop on focus, plus once more after ~200 ms."
+}

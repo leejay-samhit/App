@@ -39,6 +39,7 @@ import { NoVendorsHero } from "./no-vendors-hero";
 import { FadeSlideIn, ProductCardSkeleton } from "./anim";
 import { useShopCart } from "./use-shop-cart";
 import { ProductGridCard, productGridStyles, gridColumnsFor } from "./product-grid-card";
+import { useListWindowRestore } from "./use-list-window-restore";
 import { useContentWidth } from "./content-width";
 import { LocationBanner } from "./location-banner";
 
@@ -170,6 +171,8 @@ export function ShopHome({
   // (Shop ⇄ Services ⇄ Dashboard …), so the home screen deliberately does
   // NOT claim them — categories are chosen by tapping a circle.
   const catStripRef = useRef<ScrollView | null>(null);
+  // Repaints the grid's visible rows when coming back from a product page.
+  const { listRef: gridListRef, onScroll: onGridScroll } = useListWindowRestore<any>();
   // Jun 2026 — Search results and the home category grid now render the SAME
   // ProductGridCard as the category screen, wired to the same cart
   // controller. Previously search results used a flashier card with invented
@@ -723,6 +726,9 @@ export function ShopHome({
       </View>
 
       <FlatList
+        ref={gridListRef}
+        onScroll={onGridScroll}
+        scrollEventThrottle={32}
         // Nov 2026 — VIRTUALISED grid. The screen used to render every loaded
         // card inside a ScrollView, so a shopper who scrolled through 2,600
         // products held ~37k views — the lag and force-close the owner saw on

@@ -337,7 +337,7 @@ export default function ProductDetailScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <View style={styles.headerRow}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn}><Feather name="arrow-left" size={20} color={colors.textMain} /></TouchableOpacity>
+        <TouchableOpacity onPress={() => router.back()} style={styles.iconBtn} testID="product-back-btn"><Feather name="arrow-left" size={20} color={colors.textMain} /></TouchableOpacity>
         <Text style={styles.title} numberOfLines={1}>{product.name}</Text>
         <TouchableOpacity onPress={() => router.push("/cart" as any)} style={styles.iconBtn}><Feather name="shopping-cart" size={18} color={colors.textMain} /></TouchableOpacity>
       </View>

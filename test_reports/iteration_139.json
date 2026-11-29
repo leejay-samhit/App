@@ -1,0 +1,35 @@
+{
+  "summary": "Retest of the iteration_138 HIGH bug (tap a product mid-scroll, press Back, the grid is blank) and the MEDIUM bug (Shop -> Services -> Shop loses the scroll position). Frontend only, web preview at 390x844, testbuyer@test.com, geolocation 13.7484,79.7027, the same client-side INJECT_JS image URLs, on /shop-category/Women. RESULT: PASS. HIGH bug fixed. The tap fired 0 ms after the last wheel. Normal network: 13 product opens, 0 blank, 0 partial. Slow 3G (400 ms latency, 500 kbps): 3 opens, 0 blank, 0 partial. CPU throttled 6x: 5 opens, 0 blank, 0 partial. After every Back, 6 cards were in view from the first poll (~30 ms, or ~230 ms at 6x CPU) and stayed in view for the full 2.5 s. The hook fired exactly 2 synthetic scroll events per return (rAF and +220 ms), both at the real scrollTop. Before the fix, 0 events fired in the failing case. On slow 3G some cards in view still had images loading at 2.5 s, because the shopper tapped before those rows' images had downloaded. Their cells were present, so this is not the blank-grid bug. MEDIUM bug fixed: Shop home scrollTop 958 -> Services -> Shop gives 958. The same DOM scroll node stayed connected (no unmount) and 0 /api/img requests were made. Services tab works: heading 'Find local talent', 'Service or name' and 'Pincode' inputs, the 'Use my location' toggle (turns into 'Showing nearby first'), the category grid, and the category sheet opening and closing (provider-sheet-close). It also still works after switching Shop <-> Services again. No provider cards could be shown: the only provider in the DB has category_id=null and is_active=false, so the Plumber sheet correctly shows 'No service providers found'. This is a data limit, not a bug. Regression: tapping after scrolling stops (2 browser Back, 2 product-back-btn) gave 6/6 cards painted at 100 ms, 0 spinners, 0 placeholders and 0 /api/img requests in 3 s. Scroll was kept exactly (540, 1080, 1620, 2160). One earlier run with only a 900 ms settle showed 4 image requests on 2 returns. A rerun with URL logging and a 1.5 s settle showed 0. Those 4 were most likely rows below the screen that were still loading when the tap happened, not re-requests of cards in view.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "app/(tabs)/shop-category/[name].tsx (FlatList virtualization)",
+        "issue": "Minor, not caused by this fix. During a very fast scroll (2700 px in about 180 ms), the tap point can land on a row the list has not rendered yet (elementFromPoint gave a bare DIV with no card). The tap then does nothing: 3 of 12 mid-scroll taps did not open a product, and the rows filled in right after. This is normal VirtualizedList fill lag. It could be reduced with a larger windowSize/maxToRenderPerBatch if wanted.",
+        "testID": "product-open-<id>",
+        "priority": "LOW"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/tests/iter138_midscroll_retest.py", "/app/tests/iter138_probe.py", "/app/tests/iter139_tab_switch_and_settled.py", "/app/tests/iter136_shop_back_helpers.py"],
+  "action_items": [
+    "None blocking. Optional: add testIDs to the Services category tiles (app/(tabs)/shop.tsx, the TouchableOpacity with onPress setCategoryId) and to the bottom tab buttons (tabBarButtonTestID) to make tests more robust.",
+    "Optional: shop.tsx:82-83. `mode` is now fixed by lockedMode, so useState plus useEffect(setMode) is redundant and `const mode = lockedMode` is enough.",
+    "Native: the +1/-1 scrollToOffset nudge in use-list-window-restore.ts has not been checked on a device (web preview only)."
+  ],
+  "critical_code_review_comments": [
+    "use-list-window-restore.ts: the fix matches the suggestion. onScroll is ignored while the list is unfocused or has zero height. On web, the replay reads getScrollableNode().scrollTop>0 at rAF and again at +220 ms, and the cleanup clears both. The probe confirmed the events are dispatched at the real scrollTop.",
+    "use-list-window-restore.ts:56-57: on native, two synchronous scrollToOffset calls in the same tick may be coalesced into one. Unverified on device.",
+    "services.tsx imports the route file ./shop and renders <ShopScreen forcedMode='services'/>. This works, and the hidden Shop tab now keeps its ShopHome mounted (verified isConnected=true)."
+  ],
+  "updated_files": ["/app/tests/iter139_tab_switch_and_settled.py"],
+  "success_rate": {"backend": "N/A", "frontend": "100%: mid-scroll Back 21/21 OK (13 normal, 3 slow 3G, 5 at 6x CPU); settled-tap regression 4/4; tab-switch scroll kept 1/1; Services UI flows OK"},
+  "seed_data_creation": "None. Image URLs were injected client-side only. No DB changes. Note: mid-scroll taps that missed a card landed on blank space or image areas, not on Add buttons, so no cart items should have been added.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Mid-scroll repro: h={}; exec(open('/app/tests/iter138_midscroll_retest.py').read(), h); await h['login_and_open_women'](page); then loop h['midscroll_try'](page, n). iter138_probe.py PROBE_* logs synthetic scroll events; expect 2 per Back. Tab buttons have no testID, so use get_by_role('tab', name='Services'/'Shop'). The Services provider cards cannot be shown with the current preview data.",
+  "rca_of_issue": "Confirmed fixed. Before: a phantom offset-0 scroll-end event fired while the scene was hidden, and the replay was gated on that poisoned offset. After: hidden events are ignored, and on web the replay reads the real node.scrollTop twice. The list window is corrected after the frozen scene commits."
+}

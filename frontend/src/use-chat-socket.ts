@@ -1,10 +1,10 @@
-// Real-time chat WebSocket hook. Connects to /api/ws/chat with the user's
-// JWT in the ?token= query. Auto-reconnects with exponential backoff PLUS
+// Real-time chat WebSocket hook. Connects to /api/ws/chat with a one-time
+// ticket from /api/chat/ws-ticket. Auto-reconnects with exponential backoff PLUS
 // foreground/visibility-aware reconnect so a paused-then-resumed app
 // reconnects immediately instead of waiting out the backoff.
 import { useEffect, useRef, useState } from "react";
 import { AppState, AppStateStatus, Platform } from "react-native";
-import { getAuthToken } from "./api";
+import { api, getAuthToken } from "./api";
 
 const BASE_URL = process.env.EXPO_PUBLIC_BACKEND_URL || "";
 
@@ -13,9 +13,21 @@ const BASE_URL = process.env.EXPO_PUBLIC_BACKEND_URL || "";
 // echoes "pong" — see routes/chat.py:websocket_chat.
 const HEARTBEAT_MS = 20_000;
 
-function wsUrlFromHttp(token: string): string {
+function wsUrl(ticket: string): string {
   const u = BASE_URL.replace(/^https?:\/\//, (m) => (m === "https://" ? "wss://" : "ws://"));
-  return `${u.replace(/\/$/, "")}/api/ws/chat?token=${encodeURIComponent(token)}`;
+  return `${u.replace(/\/$/, "")}/api/ws/chat?ticket=${encodeURIComponent(ticket)}`;
+}
+
+// The socket URL carries a one-time, 60-second ticket — never the login
+// token, which proxies and access logs would otherwise keep. Fetched through
+// the shared api client so an expired access token is refreshed first.
+async function fetchTicket(): Promise<string | null> {
+  try {
+    const { data } = await api.post("/chat/ws-ticket");
+    return typeof data?.ticket === "string" ? data.ticket : null;
+  } catch {
+    return null;
+  }
 }
 
 export type ChatSocketEvent =
@@ -80,8 +92,18 @@ export function useChatSocket(onEvent: (ev: ChatSocketEvent) => void) {
         timer = setTimeout(connect, 3000);
         return;
       }
+      const ticket = await fetchTicket();
+      if (cancelled || paused) return;
+      if (!ticket) {
+        // Expired token or offline: api.ts refreshes the token on the next
+        // REST call; retry with the normal backoff.
+        const delay = Math.min(30_000, 1000 * Math.pow(2, reconnectRef.current));
+        reconnectRef.current += 1;
+        timer = setTimeout(connect, delay);
+        return;
+      }
       try {
-        const ws = new WebSocket(wsUrlFromHttp(token));
+        const ws = new WebSocket(wsUrl(ticket));
         wsRef.current = ws;
         ws.onopen = () => {
           reconnectRef.current = 0;

@@ -175,7 +175,7 @@ function attachTokenListener(userId: string) {
             lastRegisteredUserId = userId;
             lastRegisteredToken = next;
           }
-          if (__DEV__) console.log("[push] token rotated, re-registered:", data?.status);
+          if (__DEV__) console.log("[push] re-registered after rotation:", data?.status);
         } catch (e) {
           if (__DEV__) console.warn("[push] token rotation re-register failed:", e);
         }

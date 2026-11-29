@@ -30,7 +30,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
-import { useFocusEffect, useRouter, usePathname } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { ShopHome } from "../../src/shop-home";
@@ -72,11 +72,13 @@ type Mode = "shop" | "services";
 const LANG_LABELS: Record<string, string> = { en: "English", te: "Telugu", hi: "Hindi", ta: "Tamil" };
 const LANG_ORDER = ["en", "te", "hi", "ta"];
 
-export default function ShopScreen() {
+export default function ShopScreen({ forcedMode }: { forcedMode?: Mode } = {}) {
   const router = useRouter();
   useDoubleTapExit();
-  const pathname = usePathname();
-  const lockedMode: Mode = pathname && pathname.includes("/services") ? "services" : "shop";
+  // Nov 2026 — the mode is fixed per tab. It used to come from the current
+  // URL, so while Services was open the hidden Shop tab switched to services
+  // mode too, dropped the Shop home and lost the shopper's scroll position.
+  const lockedMode: Mode = forcedMode ?? "shop";
   const [mode, setMode] = useState<Mode>(lockedMode);
   useEffect(() => { setMode(lockedMode); }, [lockedMode]);
 

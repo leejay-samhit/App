@@ -26,6 +26,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
 from core import binding, sms_gateway
 from core.config import JWT_ALGORITHM, JWT_SECRET
 from core.db import db
+from core.rate_limit import limiter
 from core.security import get_current_user, require_admin_role
 from core.utils import now_utc
 
@@ -62,6 +63,7 @@ async def _device(user: Dict[str, Any], header: Optional[str]) -> Dict[str, Any]
 # ════════════════════════════ customer ════════════════════════════
 
 @router.post("/devices/register")
+@limiter.limit("10/hour")
 async def register_device(request: Request, payload: Dict[str, Any] = Body(...),
                           user: Dict[str, Any] = Depends(get_current_user)):
     try:
@@ -91,7 +93,8 @@ async def my_devices(user: Dict[str, Any] = Depends(get_current_user),
 
 @router.post("/devices/{device_id}/revoke")
 async def revoke_my_device(device_id: str, user: Dict[str, Any] = Depends(get_current_user)):
-    ok = await binding.revoke_device(device_id, user, "removed_by_owner", owner_id=user["id"])
+    ok = await binding.revoke_device(device_id, user, "removed_by_owner", owner_id=user["id"],
+                                     keep_sid=str(user.get("_sid") or ""))
     if not ok:
         raise HTTPException(status_code=404, detail="Device not found.")
     return {"ok": True}
@@ -108,6 +111,7 @@ async def binding_status(user: Dict[str, Any] = Depends(get_current_user),
 
 
 @router.post("/sim-binding/start")
+@limiter.limit("10/hour")
 async def sim_start(request: Request, payload: Dict[str, Any] = Body(...),
                     user: Dict[str, Any] = Depends(get_current_user),
                     x_device: Optional[str] = Header(default=None, alias=DEVICE_HEADER)):
@@ -169,7 +173,8 @@ async def sim_state(challenge_id: str, user: Dict[str, Any] = Depends(get_curren
 
 
 @router.post("/sim-binding/confirm")
-async def sim_confirm(payload: Dict[str, Any] = Body(...),
+@limiter.limit("30/hour")
+async def sim_confirm(request: Request, payload: Dict[str, Any] = Body(...),
                       user: Dict[str, Any] = Depends(get_current_user),
                       x_device: Optional[str] = Header(default=None, alias=DEVICE_HEADER)):
     device = await _device(user, x_device)

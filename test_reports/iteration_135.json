@@ -1,0 +1,43 @@
+{
+  "summary": "Security Round Two chat socket retest. Backend: I re-ran test_iter142_security_round2 + test_iter130_sim_device_binding + test_iter132_security once each. All 69 passed. Frontend at 390x844, in two browser contexts (testbuyer and admin support@slangcart.com) on thread e96266b6: both opened /api/ws/chat?ticket=... and none of the chat socket URLs contained token=. A message sent admin->buyer appeared live in 0.1s and buyer->admin in 0.2s, with no refresh and no polling. Remote logout of browser A's session (POST /auth/logout with A's token) made the server close A's socket at once with code 4401. After that, A made exactly 1 ws-ticket call (401 session_revoked), the tokens were cleared and there were no more calls in 35s, so no error loop. Browser B (same user, other session) kept its socket and could still send. UI logout from Profile closed the socket (client close 1005), went to /login and made 0 more ticket calls. Two minor UX issues found (below).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "WS /api/ws/chat (rejected connect)", "issue": "ws.close(code=4401) is called before ws.accept(). Starlette turns this into an HTTP 403 handshake rejection, so clients see code 1006, not 4401. Only the close after accept (live kick) really sends 4401. The current client doesn't branch on the code, so nothing breaks."},
+      {"endpoint": "_ConnectionManager.kick", "issue": "The kick only reaches sockets in this process. Other pods/workers close them at the next 60s revalidation. This is already documented, just noting it for multi-replica prod."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "chat/[id].tsx after a remote session revoke", "issue": "When the session is revoked from somewhere else while the user is on /chat/<id>, the ws-ticket 401 session_revoked clears the tokens and sets user=null. But the /chat stack has no auth guard (only (tabs)/_layout and admin/_layout do), so the screen sits on an endless blank ActivityIndicator (wpSettings.settings null, line ~374). It never redirects to /login with the session-end banner. Seen for 35s+.", "testID": "session-end-banner", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Profile logout", "issue": "1 stray request after logout: GET /api/users/me/privacy returns 401 (an in-flight fetch races the token clear). Harmless, but it logs a console error.", "affected_testIDs": ["profile-logout"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter142_security_round2.py",
+    "/app/backend/tests/test_iter130_sim_device_binding.py",
+    "/app/backend/tests/test_iter132_security.py",
+    "/app/test_reports/pytest/iter135_results.xml"
+  ],
+  "action_items": [
+    "Add an auth redirect for the non-tab stacks (at least /chat/*): when user becomes null and sessionEndReason is set, router.replace('/login') so the session-ended banner shows instead of an endless spinner.",
+    "Optional: accept() then close(4401) in websocket_chat for rejected connects, so clients really get 4401 (useful if the client should stop retrying on 4401).",
+    "Optional: cancel or ignore in-flight profile queries on logout (users/me/privacy 401)."
+  ],
+  "critical_code_review_comments": [
+    "use-chat-socket.ts: the ticket comes from the shared api client (gets token refresh). The URL uses ticket= only. When there is no token it polls getAuthToken every 3s with no network calls, so it is safe.",
+    "Ticket is one-time (find_one_and_update used=false -> true), lasts 60s, and only the sha256 is stored. TTL + unique indexes are created in core/binding.py:534-535. Good.",
+    "The client treats every close code the same (backoff reconnect). After a 4401 it does one extra ticket call before going quiet. That's acceptable."
+  ],
+  "updated_files": ["/app/frontend/app/chat/[id].tsx (added testID=\"composer-input\" to composer TextInput)"],
+  "success_rate": {"backend": "100% (69/69)", "frontend": "100% of requested flows (live chat both ways, ticket-only URL, 4401 on revoke, no error loop); 1 medium UX issue"},
+  "seed_data_creation": "Sent 3 TEST_iter143 chat messages in thread e96266b6-8d80-42fe-8021-a3c593f01f8e and deleted them by id afterwards. Created extra login sessions for testbuyer/admin, and logged out the test sessions only.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Buyer lands on /verify-mobile after login; navigate straight to /chat/<thread>. Buyer<->admin thread id: e96266b6-8d80-42fe-8021-a3c593f01f8e. Web tokens live in localStorage 'auth_token'. Wrap window.WebSocket in add_init_script to read close codes. composer-input / composer-send testIDs are on the chat screen.",
+  "rca_of_issue": "Endless spinner after remote revoke: api.ts interceptor -> _emitSessionInvalidated -> auth.tsx sets user=null. chat/[id].tsx has no guard and its settings query yields null, so it renders the loading spinner forever."
+}

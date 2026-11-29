@@ -1,0 +1,33 @@
+{
+  "summary": "Retest of the HIGH bug from iteration_136 (mid-scroll tap -> Back leaves the category grid blank). Fix tested: app/_layout.tsx:385 <Stack.Screen name=\"(tabs)\" options={{ freezeOnBlur: false }} />. Frontend only, web preview at 390x844, testbuyer@test.com, geolocation 13.7484,79.7027, same INJECT_JS image-URL injection and the same repro on /shop-category/Women (3x wheel 900 at 60 ms, wheel 300, click at (100,450), Back). RESULT: FAIL, the bug still reproduces. On a normal network the grid was blank after Back in 7 of 13 product opens, across 4 separate sessions. 3 more taps in session 1 could not open a product because the grid was already blank. On slow 3G it was blank in 2 of 3 opens. The tries that did not go blank at scrollTop 2700 were also wrong: only 2 of 6 cards were visible because the list had reset to its first window. The blank lasts 3-4 s or more, until a scroll happens. Regression re-confirm: PASS. For 3 products tapped after the list settled (2 via browser Back, 1 via product-back-btn), all 6/6 visible images were painted at the first poll (100 ms) with 0 spinners, 0 placeholders and 0 /api/img requests in the next 3 s. Scroll position was kept (0, 540, 1080). Shop -> Services -> Shop: 5/5 images still painted with 0 image requests. product-back-btn returns to the grid.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "app/(tabs)/shop-category/[name].tsx FlatList (line 326)",
+        "issue": "STILL REPRODUCES after the freezeOnBlur:false fix. If a card is tapped while the grid is still scrolling, the grid is blank after Back. Evidence: while the product page is open, the tab-group screen is display:none on web (ancestor 'css-view-g5y9jx r-flex-13awgt0'). The grid keeps a correct window of 34-50 cards. After Back, in blank cases, the list has re-windowed to its INITIAL region: 12 cards at 150 ms (initialNumToRender=6 rows x 2), then 22 cards, all starting at product index 0 (DOM top offsets about 96..2826 px). Meanwhile the browser keeps the scrollTop (5229 / 7661 / 10361 / 14561 / 18551), so nothing is in the viewport. No DOM scroll events fire between the tap and Back. A synthetic scroll event at the SAME offset (el.scrollTop=el.scrollTop; el.dispatchEvent(new Event('scroll'))) restored 6/6 painted cards within 500 ms (2/2 tries), and so did a 30 px wheel. So freeze was not the cause. The VirtualizedList cell window is reset while the screen is hidden (zero-size layout) and never recomputed when the screen shows again, because no scroll event follows. Screenshots: .screenshots/i137_blank_1.png, i137_blank_2.png, i137_slow_blank_1.png, i137_slow_blank_2.png",
+        "testID": "product-open-<id>",
+        "priority": "HIGH"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/tests/iter136_shop_back_helpers.py", "/app/tests/iter137_midscroll_repro.py"],
+  "action_items": [
+    "HIGH: The freezeOnBlur:false change did not fix the blank grid; it can be reverted or kept, since it has no effect on this bug. Precise fix: in app/(tabs)/shop-category/[name].tsx add const listRef = useRef<FlatList>(null) and const offsetRef = useRef(0). Add onScroll={e => { offsetRef.current = e.nativeEvent.contentOffset.y }} with scrollEventThrottle={16}, and pass ref={listRef} to the FlatList. Then add useFocusEffect(useCallback(() => { const id = requestAnimationFrame(() => { const y = offsetRef.current; if (Platform.OS === 'web') { const n: any = (listRef.current as any)?.getScrollableNode?.(); n?.dispatchEvent(new Event('scroll')); } else { listRef.current?.scrollToOffset({ offset: y + 1, animated: false }); listRef.current?.scrollToOffset({ offset: y, animated: false }); } }); return () => cancelAnimationFrame(id); }, [])). Verified in the browser: a same-offset scroll event restores the grid instantly. Note that scrollToOffset to the identical offset does NOT emit a scroll event on web, so use the dispatch or a +1/-1 pair. Apply the same nudge to any other virtualised Shop list.",
+    "Retest with /app/tests/iter137_midscroll_repro.py (VIEW_JS) and the iter136 helpers. Success means inView > 0 in every try after Back, and inDom should not drop to 12/22 starting from product index 0."
+  ],
+  "critical_code_review_comments": [
+    "app/_layout.tsx:385 freezeOnBlur:false on (tabs): on web the hidden screen is still display:none, so keeping it unfrozen does not stop the zero-size re-window. On native it means Shop/category renders continue under the product page (a small perf cost). The comment at lines 378-384 describes a root cause that the evidence does not support.",
+    "shop-category/[name].tsx:331 keyExtractor uses the row index (grid-row-${i}). This is fine for append-only pagination, but sub-filter changes reuse rows by index. Minor."
+  ],
+  "updated_files": ["/app/tests/iter137_midscroll_repro.py"],
+  "success_rate": {"backend": "N/A", "frontend": "Targeted bug 0% fixed (blank in 9/16 mid-scroll Backs overall); regression checks 100% (3/3 products, tabs, back button)"},
+  "seed_data_creation": "None. Image URLs injected client-side only; no DB changes.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login: login-email-open -> login-email-input/login-password-input -> login-submit-button (lands on /verify-mobile), goto /shop, click [data-testid^=home-cat-] has_text 'Women'. add_init_script(INJECT_JS). Repro: mouse.move(195,450); 3x wheel(0,900) 60 ms apart; wheel(0,300); mouse.click(100,450) at once; wait for **/product/**; wait 1.5 s; go_back; wait 2.5 s; evaluate VIEW_JS (iter137 file). Blank means inView==0, with the tell-tale inDom==22 starting at the first product. Blank happens mostly when scrollTop > ~3000. Recover with a 30 px wheel before the next try. Slow 3G: CDP Network.emulateNetworkConditions latency 2000, throughput 30000.",
+  "rca_of_issue": "Root cause on web: pushing /product hides the (tabs) scene with display:none. In the mid-scroll case, the category FlatList (VirtualizedList) recomputes its render window during this hidden or zero-layout phase, falls back to the initial window (rows 0..~10), and when the screen becomes visible again nothing fires a scroll event, so the window is never recomputed against the preserved scrollTop. freezeOnBlur was not the cause; it reproduces with freezing on (iter136: 4/6) and off (iter137: 9/16). Mitigation: a focus-time list nudge (a synthetic scroll event on web, or a scrollToOffset +1/-1 pair on native), verified manually to restore instantly. Native Android behaviour was not tested; it cannot be tested in this environment."
+}

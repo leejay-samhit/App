@@ -3297,3 +3297,16 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 
 ## 27 Nov 2026 — Photo recovery link file
 - Live catalogue = DeoDap (Shopify CDN store 1/0782/3284/6646; deodap.in storefront blocks automated access 403). Recovery needs the DeoDap product export (Handle + Image Src). Endpoints /admin/photos/recovery/link-file/*, runs list, interrupted-run marking. JWT_SECRET/ADMIN_PASSWORD(live)/ALLOW_MOCK_PAYMENTS rotated in secret store — reach prod on next publish. NOT published (user said not yet).
+
+## Nov 2026 — Security Round Two (preview only, not published)
+- Chat socket: one-time 60s ticket (POST /api/chat/ws-ticket, hashed, TTL index) instead of login token in URL; legacy ?token= still accepted for installed APKs with full session checks; sockets closed on logout/block/device revoke, re-checked every 60s; frame size 4KB, 60 frames/min, max 5 sockets/user.
+- Device removal signs that device's session out (except the session doing the removing). Rate limits on device register / SIM start / confirm.
+- Tests: backend/tests/test_iter142_security_round2.py (26 pass) — sockets, devices, wallet, backup guards.
+- scripts/android_release_check.py — read-only Android release checks (FAIL: keystore tracked in git).
+- Colab notebook is private (Google sign-in page) — needs .ipynb from user.
+
+## Nov 2026 — Shop Back-navigation image fix (preview only)
+- product-image.tsx: already-shown photos reappear with no loading overlay / no Android fade.
+- use-list-window-restore.ts: grids (shop home + category) repaint visible rows on return (fixes empty grid after mid-scroll tap).
+- services.tsx passes forcedMode so the Shop tab keeps its state/scroll when switching tabs.
+- Web verified (iteration_136–139). Native Android not yet verified on device.

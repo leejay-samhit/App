@@ -44,7 +44,12 @@ const EDIT_WINDOW_MIN = 15;
 export default function ChatThreadScreen() {
   const router = useRouter();
   const { id: threadId } = useLocalSearchParams<{ id: string }>();
-  const { user } = useAuth();
+  const { user, bootstrapped } = useAuth();
+  // Signed out (here or on another device) while this thread is open: go
+  // to login instead of spinning on a screen that can no longer load.
+  useEffect(() => {
+    if (bootstrapped && !user) router.replace("/login" as any);
+  }, [bootstrapped, user, router]);
   const myId = user?.id || "";
   const [messages, setMessages] = useState<Message[]>([]);
   const [thread, setThread] = useState<Thread | null>(null);
@@ -590,6 +595,7 @@ export default function ChatThreadScreen() {
               {picking ? <ActivityIndicator size="small" color={colors.primary} /> : <Feather name="image" size={20} color={colors.primary} />}
             </TouchableOpacity>
             <TextInput
+              testID="composer-input"
               style={styles.composerInput}
               value={draft}
               onChangeText={setDraft}

@@ -122,6 +122,7 @@ async def revoke_session(user_id: str, sid: str) -> None:
         {"id": user_id},
         {"$pull": {"active_session_ids": sid}},
     )
+    _close_live_sockets(user_id, sid)
     u = await db.users.find_one(
         {"id": user_id},
         {"_id": 0, "active_session_ids": 1, "active_session_id": 1},
@@ -259,6 +260,31 @@ def decode_refresh_token(token: str) -> Dict[str, Any]:
     return payload
 
 
+def session_active(user: Dict[str, Any], token_sid: Optional[str]) -> bool:
+    """Is the session a token carries still signed in? Shared by REST and the
+    chat WebSocket so both apply exactly the same rules."""
+    active_sids = user.get("active_session_ids") or []
+    legacy_sid = user.get("active_session_id")
+    if token_sid:
+        if active_sids:
+            return token_sid in active_sids
+        if legacy_sid is not None:
+            return legacy_sid == token_sid
+        # Session model fully cleared (explicit logout of all devices).
+        return False
+    # Legacy token (no sid): only while the user hasn't logged in under the new model.
+    return not (active_sids or legacy_sid)
+
+
+def _close_live_sockets(user_id: str, sid: Optional[str] = None) -> None:
+    """Close this user's open chat sockets (one session, or all) right away."""
+    try:
+        from routes.chat import manager  # lazy: routes import this module
+        manager.kick(user_id, sid)
+    except Exception:
+        pass
+
+
 async def get_current_user_optional(
     request: Request,
     creds: Optional[HTTPAuthorizationCredentials] = Depends(security),
@@ -314,23 +340,8 @@ async def get_current_user(
         #   token.sid absent (legacy), no session model yet    → OK (grandfathered)
         #   token.sid absent, new session model active         → kick
         token_sid = payload.get("sid")
-        active_sids = user.get("active_session_ids") or []
-        legacy_sid = user.get("active_session_id")
-        if token_sid:
-            if active_sids:
-                if token_sid not in active_sids:
-                    raise HTTPException(status_code=401, detail="session_revoked")
-            elif legacy_sid is not None:
-                if legacy_sid != token_sid:
-                    raise HTTPException(status_code=401, detail="session_revoked")
-            else:
-                # Session model fully cleared (explicit logout of all devices).
-                raise HTTPException(status_code=401, detail="session_revoked")
-        else:
-            # Legacy token (no sid). Only allow it while the user hasn't yet
-            # logged in under the new model.
-            if active_sids or legacy_sid:
-                raise HTTPException(status_code=401, detail="session_revoked")
+        if not session_active(user, token_sid):
+            raise HTTPException(status_code=401, detail="session_revoked")
 
         # ── Device fingerprint observation (audit-log only, no block) ──
         # FE sends a stable per-install UUID via X-Device-FP. If it changes

@@ -20,6 +20,7 @@ import { NoVendorsHero } from "../../../src/no-vendors-hero";
 import { ProductCardSkeleton } from "../../../src/anim";
 import { cachedGet } from "../../../src/cachedGet";
 import { api } from "../../../src/api";
+import { useListWindowRestore } from "../../../src/use-list-window-restore";
 
 type Product = { id: string; name: string; price: number; image_url?: string; stock?: number; is_in_stock?: boolean; category?: string; sub_category?: string; vendor_id?: string | null };
 
@@ -74,6 +75,8 @@ export default function ShopCategoryScreen() {
   // (previously a swipe changed the section but the highlight stayed
   // off-screen, so the user lost track of where they were).
   const chipStripRef = useRef<ScrollView | null>(null);
+  // Repaints the grid's visible rows when coming back from a product page.
+  const { listRef: gridListRef, onScroll: onGridScroll } = useListWindowRestore<any>();
   const chipPos = useRef<Record<string, { x: number; w: number }>>({});
   const stripWidth = useRef(0);
 
@@ -324,6 +327,9 @@ export default function ShopCategoryScreen() {
 
       <View style={{ flex: 1 }} {...swipeHandlers}>
       <FlatList
+        ref={gridListRef}
+        onScroll={onGridScroll}
+        scrollEventThrottle={32}
         // Nov 2026 — VIRTUALISED: rows are recycled, so a 5,000-product
         // category no longer keeps thousands of views alive (the lag and
         // force-close the owner reported). The next 60 load as you scroll.
