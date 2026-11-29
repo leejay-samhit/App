@@ -38,3 +38,14 @@ Already done and verified in earlier rounds (not repeated here): central image l
 3. #8 and #9 — Whole-reset media safeguard + PIN lockout.
 4. #5 and #13 — query clean-up + job metrics, with before/after numbers.
 5. #6, #7 and #12 — storage clean-up (admin-confirmed) and the media inventory; S3 comparison once traffic figures are given.
+
+## Production memory diagnosis (read-only, deployer agent)
+- Each pod runs 1 uvicorn worker plus nginx; 2 replicas, which is intended (no duplicate workers).
+- Pod resources: 1Gi request / 2Gi limit, CPU 250m–500m. MongoDB is Atlas (external), so its memory is not in the pod.
+- All background jobs are idle: no running backup, image, recovery, import or restore jobs.
+- No OOM kills, crashes or restart loops. Log "errors" are only external geocoding warnings.
+- Verdict: 41% is a normal baseline. Monitoring % is measured against the 1Gi request.
+  - The 100% peak was a burst during backup packing + image registration that stayed under the 2Gi limit.
+  - Python keeps freed heap after such a burst, so part of the 41% is retained idle memory that clears on the next restart or deploy.
+- Exact per-process RSS was not measurable (no shell access to the production pod).
+- This supports audit findings #1–#2: heavy jobs on a 250–500m CPU budget in the customer-serving worker cause the CPU and latency spikes.
