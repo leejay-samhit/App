@@ -3705,6 +3705,13 @@ async def admin_wipe_all(
         raise HTTPException(status_code=401, detail="Invalid Danger PIN")
     if (payload.confirm_phrase or "").strip().upper() != "RESET":
         raise HTTPException(status_code=400, detail='You must type "RESET" to confirm a full factory wipe')
+    from routes.data_safety import media_status as _media_status
+    _media = await _media_status()
+    if _media["photo_files"] and not payload.confirm_delete_photos:
+        raise HTTPException(status_code=400, detail=(
+            f"This reset deletes {_media['photo_files']} photo files. "
+            + ("They are covered by a photo backup. " if _media["recoverable"] else "They are NOT in any photo backup and a data backup cannot restore them. ")
+            + "Confirm photo deletion to continue."))
     if not payload.backup_downloaded:
         if not payload.backup_skipped:
             raise HTTPException(status_code=400, detail=_BACKUP_REQUIRED_MSG)
@@ -3777,6 +3784,8 @@ async def admin_wipe_all(
         "id": str(uuid.uuid4()), "kind": "whole_app", "at": datetime.now().timestamp(), "by": admin["id"],
         "by_email": admin.get("email"), "summary": summary,
         "backup_skipped": bool(payload.backup_skipped and not payload.backup_downloaded),
+        "photos_deleted": _media["photo_files"], "photos_recoverable": _media["recoverable"],
+        "last_photo_backup": (_media["last_photo_backup"] or {}).get("created_at"),
     })
     await _audit_log(
         admin, "system.wipe_all", "system", "all",

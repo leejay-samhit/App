@@ -1675,6 +1675,50 @@ def _preview(plain_path: str) -> Dict[str, Any]:
     return out
 
 
+RESTORE_BATCH = 500
+
+
+def iter_collection_batches(plain_path: str, batch: int = RESTORE_BATCH):
+    """Stream a backup file as (collection, rows, first, last) batches.
+
+    Nov 2026 — replaces `ijson.kvitems`, which built each WHOLE collection as
+    one Python list before restoring it (a large chat or product table could
+    take hundreds of MB). Now at most `batch` rows are in memory at a time.
+    `first` marks the first batch of a collection, `last` its final one (which
+    may be empty)."""
+    import ijson
+    from ijson.common import ObjectBuilder
+    name: Optional[str] = None
+    rows: List[Any] = []
+    first = True
+    builder = None
+    depth = 0
+    with open(plain_path, "rb") as f:
+        for prefix, event, value in ijson.parse(f, use_float=True):
+            if builder is not None:
+                builder.event(event, value)
+                if event in ("start_map", "start_array"):
+                    depth += 1
+                elif event in ("end_map", "end_array"):
+                    depth -= 1
+                    if depth == 0:
+                        rows.append(builder.value)
+                        builder = None
+                        if len(rows) >= batch:
+                            yield name, rows, first, False
+                            rows, first = [], False
+                continue
+            if prefix == "collections" and event in ("map_key", "end_map"):
+                if name is not None:
+                    yield name, rows, first, True
+                name, rows, first = (value if event == "map_key" else None), [], True
+                continue
+            if name is not None and prefix == f"collections.{name}.item" and event in ("start_map", "start_array"):
+                builder = ObjectBuilder()
+                builder.event(event, value)
+                depth = 1
+
+
 @router.post("/admin/backup/restore-file/start")
 async def restore_file_start(
     payload: Dict[str, Any] = Body(...),
@@ -1815,43 +1859,40 @@ async def restore_file_apply(
     await _backup_audit("restore.started", admin, upload_id, {"mode": mode, "scope": "account" if account else "app"})
 
     async def _run() -> None:
-        import ijson
         plain = None
         summary: Dict[str, Any] = {}
         failed: Dict[str, str] = {}
         try:
             plain = await asyncio.to_thread(_decrypt_to_temp, locked, password)
-            f = open(plain, "rb")
-            try:
-                it = ijson.kvitems(f, "collections", use_float=True)
-                done = docs_total = 0
-                while True:
-                    nxt = await asyncio.to_thread(next, it, None)
-                    if nxt is None:
-                        break
-                    name, rows = nxt
+            it = iter_collection_batches(plain)
+            done = docs_total = 0
+            while True:
+                nxt = await asyncio.to_thread(next, it, None)
+                if nxt is None:
+                    break
+                name, rows, first, last = nxt
+                if first:
+                    summary[name] = 0
+                if name not in failed:
                     try:
-                        if not rows:
+                        if first and last and not rows:
                             if mode == "wipe":
                                 await _restore_page(name, [], "wipe", True, admin)
-                            summary[name] = 0
                         else:
                             step = 25 if name in _HEAVY_RESTORE else 200
-                            n = 0
                             for i in range(0, len(rows), step):
-                                r = await _restore_page(name, rows[i:i + step], mode, i == 0, admin)
-                                n += (r.get("inserted") or 0) + (r.get("upserted") or 0) + (r.get("replayed") or 0)
-                            summary[name] = n
+                                r = await _restore_page(name, rows[i:i + step], mode, first and i == 0, admin)
+                                summary[name] += (r.get("inserted") or 0) + (r.get("upserted") or 0) + (r.get("replayed") or 0)
                             docs_total += len(rows)
                     except Exception as e:
                         log.exception("restore %s failed on %s", upload_id, name)
                         failed[name] = f"{type(e).__name__}: {str(e)[:200]}"
+                del rows
+                if last:
                     done += 1
-                    await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {
-                        "progress": {"collections_done": done, "docs": docs_total, "collection": name},
-                        "progress_at": now_utc().isoformat()}})
-            finally:
-                f.close()
+                await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {
+                    "progress": {"collections_done": done, "docs": docs_total, "collection": name},
+                    "progress_at": now_utc().isoformat()}})
             status = "done" if not failed else "done_with_errors"
             await db.backup_restore_jobs.update_one({"id": upload_id}, {"$set": {
                 "status": status, "summary": summary, "failed": failed, "finished_at": now_utc().isoformat()}})

@@ -3319,3 +3319,4 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 ## Nov 2026 — Whole-app audit (Phase 1) — awaiting approval
 - memory/WHOLE_APP_AUDIT_2026-11.md (15 findings, proposed order). Production memory diagnosis sent read-only to deployer (request 3ac0c893).
 - Last fixes: compare-sheet actions above alternatives, pill centred, chip min width, Danger-PIN lockout on catalogue reset, catalogue reset requires a server-side full backup <24h.
+- Stage A gap audit vs master §9–26: memory/STAGE_A_GAP_AUDIT_2026-11.md (awaiting approval). Implemented #3 #4 #8 (streaming restore, streaming restore test, whole-reset photo safeguard).

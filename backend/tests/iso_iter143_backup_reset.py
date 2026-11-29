@@ -134,8 +134,16 @@ def test_3_json_reimport_reuses_existing_images():
 
 
 def test_4_whole_app_reset_then_restore_from_file():
+    pv = requests.get(f"{API}/admin/system/wipe-all/preview", headers=h(), timeout=60).json()
+    print("wipe preview:", {k: pv[k] for k in ("photo_files", "photo_bytes", "library_records", "recoverable", "last_photo_backup")})
+    assert pv["photo_files"] > 0 and pv["recoverable"] is False          # no photo backup in the isolated copy
     r = requests.post(f"{API}/admin/system/wipe-all", headers=h(), json={"danger_pin": PIN, "confirm_phrase": "RESET", "backup_downloaded": True}, timeout=180)
+    assert r.status_code == 400 and "NOT in any photo backup" in r.text   # photo deletion must be confirmed
+    assert DB.product_image_files.count_documents({}) == pv["photo_files"]
+    r = requests.post(f"{API}/admin/system/wipe-all", headers=h(), json={"danger_pin": PIN, "confirm_phrase": "RESET", "backup_downloaded": True, "confirm_delete_photos": True}, timeout=180)
     assert r.status_code == 200, r.text
+    hist = DB.reset_history.find_one({"kind": "whole_app"}, sort=[("at", -1)])
+    assert hist["photos_deleted"] == pv["photo_files"] and hist["photos_recoverable"] is False
     c = counts()
     assert c["users"] == 1 and c["products"] == 0 and c["orders"] == 0 and c["image_library"] == 0 and c["product_image_files"] == 0
     assert DB.reset_history.count_documents({"kind": "whole_app"}) >= 1

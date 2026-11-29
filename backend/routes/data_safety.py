@@ -19,7 +19,7 @@ import os
 import tempfile
 import time
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 
@@ -46,11 +46,23 @@ def _scratch_db():
     return db.client[name]
 
 
-def _image_digest(rows: List[Dict[str, Any]]) -> str:
-    h = hashlib.sha256()
-    for r in sorted(rows, key=lambda x: str(x.get("id"))):
+def _image_digest_rows(h, rows: List[Dict[str, Any]]) -> None:
+    for r in rows:
         h.update(json.dumps([r.get("id"), r.get("image_url"), r.get("images")], sort_keys=True, default=str).encode())
-    return h.hexdigest()
+
+
+async def _stream_link_digest(coll) -> Tuple[str, int]:
+    """SHA-256 over every product's id + photo links, read 500 at a time in
+    id order (never the whole table in memory)."""
+    h, n, batch = hashlib.sha256(), 0, []
+    async for r in coll.find({}, {"_id": 0, "id": 1, "image_url": 1, "images": 1}).sort("id", 1).allow_disk_use(True).batch_size(500):
+        batch.append(r)
+        n += 1
+        if len(batch) >= 500:
+            _image_digest_rows(h, batch)
+            batch = []
+    _image_digest_rows(h, batch)
+    return h.hexdigest(), n
 
 
 async def _clear_scratch(sdb) -> None:
@@ -59,7 +71,7 @@ async def _clear_scratch(sdb) -> None:
 
 
 async def _restore_check(check_id: str, job: Dict[str, Any], password: str) -> None:
-    from routes.backup import _decrypt_to_temp, _json_revive, _rm
+    from routes.backup import _decrypt_to_temp, _json_revive, _rm, iter_collection_batches
     locked = plain = None
     sdb = _scratch_db()
     try:
@@ -69,18 +81,17 @@ async def _restore_check(check_id: str, job: Dict[str, Any], password: str) -> N
                 f.write(ch["data"])
         plain = await asyncio.to_thread(_decrypt_to_temp, locked, password)
         await _clear_scratch(sdb)
-        import ijson
         restored: Dict[str, int] = {}
-        with open(plain, "rb") as fh:
-            it = ijson.kvitems(fh, "collections", use_float=True)
-            while True:
-                nxt = await asyncio.to_thread(next, it, None)
-                if nxt is None:
-                    break
-                name, rows = nxt
-                docs = [_json_revive(r) for r in rows]
-                for i in range(0, len(docs), 500):
-                    await sdb[name].insert_many(docs[i:i + 500], ordered=False)
+        it = iter_collection_batches(plain)
+        while True:
+            nxt = await asyncio.to_thread(next, it, None)
+            if nxt is None:
+                break
+            name, rows, first, last = nxt
+            if rows:
+                await sdb[name].insert_many([_json_revive(r) for r in rows], ordered=False)
+            del rows
+            if last:
                 restored[name] = await sdb[name].count_documents({})
                 await db.backup_restore_checks.update_one({"id": check_id}, {"$set": {"progress": len(restored), "current": name}})
         packed = job.get("counts") or {}
@@ -90,9 +101,10 @@ async def _restore_check(check_id: str, job: Dict[str, Any], password: str) -> N
             if int(n or 0) != got:
                 mismatches.append({"collection": name, "packed": n, "restored": got})
         # Exact image links: every product's cover + gallery must match the live catalogue.
-        live_rows = await db.products.find({}, {"_id": 0, "id": 1, "image_url": 1, "images": 1}).to_list(None)
-        back_rows = await sdb.products.find({}, {"_id": 0, "id": 1, "image_url": 1, "images": 1}).to_list(None)
-        links_ok = _image_digest(live_rows) == _image_digest(back_rows)
+        await sdb.products.create_index("id")
+        live_digest, live_n = await _stream_link_digest(db.products)
+        back_digest, back_n = await _stream_link_digest(sdb.products)
+        links_ok = live_digest == back_digest
         lib_live = await db.image_library.count_documents({})
         lib_back = restored.get("image_library", 0)
         url_live = await db.image_assets.count_documents({})
@@ -105,7 +117,7 @@ async def _restore_check(check_id: str, job: Dict[str, Any], password: str) -> N
             "documents_restored": sum(restored.values()),
             "mismatches": mismatches[:50],
             "product_image_links_identical": links_ok,
-            "products": {"live": len(live_rows), "restored": len(back_rows)},
+            "products": {"live": live_n, "restored": back_n},
             "image_library": {"live": lib_live, "restored": lib_back},
             "image_urls": {"live": url_live, "restored": url_back},
             "image_binaries_in_backup": binaries_included,
@@ -219,3 +231,42 @@ async def catalogue_reset(payload: Dict[str, Any] = Body(...), admin: Dict[str, 
 async def reset_history(_: Dict[str, Any] = Depends(SUPER)):
     rows = await db.reset_history.find({}, {"_id": 0}).sort("at", -1).limit(30).to_list(30)
     return {"items": rows}
+
+
+# ── Whole Application Reset: photo safeguard ────────────────────────
+
+async def media_status() -> Dict[str, Any]:
+    """What a whole-app reset would delete from the photo store, and whether a
+    separate photo backup could bring it back. An app (data) backup never
+    contains photo files, so it alone can NOT restore them."""
+    from routes.backup import safe_size
+    files = await db.product_image_files.count_documents({})
+    originals = await db.image_originals.count_documents({})
+    lib_rows = await db.image_library.count_documents({})
+    last = await db.backup_file_jobs.find_one({"scope": "photos", "status": "ready"},
+                                              {"_id": 0, "id": 1, "created_at": 1, "docs_written": 1, "bytes_written": 1},
+                                              sort=[("created_at", -1)])
+    newer = 0
+    if last:
+        try:
+            from datetime import datetime
+            ts = datetime.fromisoformat(str(last["created_at"]).replace("Z", "+00:00")).timestamp()
+        except Exception:
+            ts = 0
+        newer = await db.product_image_files.count_documents({"created_at": {"$gt": ts}})
+    recoverable = bool(files == 0 or (last and newer == 0))
+    return {
+        "photo_files": files, "photo_bytes": await safe_size("product_image_files"),
+        "original_files": originals, "original_bytes": await safe_size("image_originals"),
+        "library_records": lib_rows, "photo_links": await db.image_assets.count_documents({}),
+        "last_photo_backup": last, "photos_newer_than_backup": newer,
+        "recoverable": recoverable,
+        "note": ("No photo files — nothing to lose." if files == 0 else
+                 "A photo backup covers every stored photo." if recoverable else
+                 "Photos are NOT fully backed up. A data backup does not contain photo files; they can only come back by re-importing a catalogue whose photo links still work."),
+    }
+
+
+@router.get("/admin/system/wipe-all/preview")
+async def wipe_all_preview(_: Dict[str, Any] = Depends(SUPER)):
+    return await media_status()

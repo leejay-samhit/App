@@ -91,6 +91,16 @@ export default function AdminResetCenter() {
     if (mode === "app" || picked) loadManifest();
   }, [mode, picked, loadManifest]);
 
+  // Nov 2026 — photo safeguard for the whole reset: what photo files would be
+  // deleted and whether a separate photo backup can bring them back.
+  const [media, setMedia] = useState<any>(null);
+  const [photosOk, setPhotosOk] = useState(false);
+  useEffect(() => {
+    if (mode !== "app") return;
+    setPhotosOk(false);
+    api.get("/admin/system/wipe-all/preview").then((r) => setMedia(r.data)).catch(() => setMedia(null));
+  }, [mode]);
+
   // ── Mandatory backup download ───────────────────────────────────────────
   // Nov 2026 — the file is now PACKED ON THE SERVER as a background job
   // (POST /admin/backup/file/prepare), so a big catalogue no longer means
@@ -149,6 +159,7 @@ export default function AdminResetCenter() {
       if (mode === "app") {
         ({ data } = await api.post("/admin/system/wipe-all", {
           danger_pin: pin, confirm_phrase: phrase.trim().toUpperCase(), backup_downloaded: downloaded, backup_skipped: skipped && !downloaded,
+          confirm_delete_photos: photosOk,
         }));
       } else if (mode === "vendor") {
         ({ data } = await api.post("/admin/system/reset-shop-products", {
@@ -167,13 +178,17 @@ export default function AdminResetCenter() {
     } catch (e) {
       notify("Reset failed", formatApiError(e));
     } finally { setBusy(""); }
-  }, [mode, pin, phrase, picked, loadManifest, downloaded, skipped, search]);
+  }, [mode, pin, phrase, picked, loadManifest, downloaded, skipped, search, photosOk]);
 
   const confirmReset = useCallback((accountMode?: "clear" | "delete") => {
     if (!/^[0-9]{6}$/.test(pin)) { notify("Danger PIN required", "Enter your 6-digit Danger PIN."); return; }
     if (!downloaded && !skipped) { notify("Download the backup first", "The reset stays locked until the backup file is on your device."); return; }
     if (mode === "app" && phrase.trim().toUpperCase() !== "RESET") {
       notify("Type RESET", 'Please type RESET (capitals) to confirm a full wipe.');
+      return;
+    }
+    if (mode === "app" && media?.photo_files && !photosOk) {
+      notify("Confirm photo deletion", "Tick the photo box first: this reset also deletes every stored photo.");
       return;
     }
     const who = mode === "app" ? "the entire app" : (picked?.name || picked?.email || "this account");
@@ -187,7 +202,7 @@ export default function AdminResetCenter() {
         { text: "Yes, reset", style: "destructive", onPress: () => runReset(accountMode) },
       ],
     );
-  }, [pin, phrase, downloaded, skipped, mode, picked, runReset]);
+  }, [pin, phrase, downloaded, skipped, mode, picked, runReset, media?.photo_files, photosOk]);
 
   const targetReady = mode === "app" || !!picked;
   const chips = useMemo(() => (manifest?.collections || []).filter((c) => c.count > 0), [manifest]);
@@ -346,6 +361,23 @@ export default function AdminResetCenter() {
                   style={s.input}
                   testID="reset-phrase"
                 />
+                {media ? (
+                  <View style={s.photoBox} testID="reset-photo-box">
+                    <Text style={s.photoTitle}>Photos that will also be deleted</Text>
+                    <Text style={s.photoLine}>• {media.photo_files.toLocaleString("en-IN")} photo files ({(media.photo_bytes / 1048576).toFixed(1)} MB) + {media.original_files.toLocaleString("en-IN")} originals ({(media.original_bytes / 1048576).toFixed(1)} MB)</Text>
+                    <Text style={s.photoLine}>• {media.library_records.toLocaleString("en-IN")} image library records · {media.photo_links.toLocaleString("en-IN")} photo links</Text>
+                    <Text style={s.photoLine}>• Last photo backup: {media.last_photo_backup ? new Date(media.last_photo_backup.created_at).toLocaleString() : "none"}{media.photos_newer_than_backup ? ` · ${media.photos_newer_than_backup} newer photos not in it` : ""}</Text>
+                    <Text style={[s.photoLine, { fontWeight: "800", color: media.recoverable ? colors.success : colors.error }]} testID="reset-photo-recoverable">
+                      {media.recoverable ? "✅ Photos can be recovered" : "⚠️ Photos can NOT be fully recovered"} — {media.note}
+                    </Text>
+                    {media.photo_files ? (
+                      <TouchableOpacity onPress={() => setPhotosOk(!photosOk)} style={s.photoCheck} testID="reset-photo-confirm">
+                        <Feather name={photosOk ? "check-square" : "square"} size={18} color={photosOk ? colors.error : colors.textMuted} />
+                        <Text style={[s.photoLine, { flex: 1 }]}>I understand every photo file will be deleted{media.recoverable ? "" : " and cannot be restored from the data backup"}.</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ) : null}
               </>
             ) : null}
 
@@ -393,6 +425,10 @@ export default function AdminResetCenter() {
 }
 
 const s = StyleSheet.create({
+  photoBox: { marginTop: 12, borderWidth: 1, borderColor: colors.error, borderRadius: 12, padding: 12, gap: 4, backgroundColor: colors.surface },
+  photoTitle: { fontSize: 13, fontWeight: "800", color: colors.textMain, marginBottom: 2 },
+  photoLine: { fontSize: 12, color: colors.textMuted, lineHeight: 18 },
+  photoCheck: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, marginTop: 4 },
   safe: { flex: 1, backgroundColor: colors.background },
   header: {
     flexDirection: "row", alignItems: "center", gap: 6,

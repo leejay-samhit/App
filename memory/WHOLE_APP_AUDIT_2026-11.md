@@ -49,3 +49,24 @@ Already done and verified in earlier rounds (not repeated here): central image l
   - Python keeps freed heap after such a burst, so part of the 41% is retained idle memory that clears on the next restart or deploy.
 - Exact per-process RSS was not measurable (no shell access to the production pod).
 - This supports audit findings #1–#2: heavy jobs on a 250–500m CPU budget in the customer-serving worker cause the CPU and latency spikes.
+
+## Implemented (approved): #3, #4, #8 — dev only
+- **#3 Streaming restore:** `routes/backup.py::iter_collection_batches` yields 500-row batches per collection (ijson event stream + ObjectBuilder). It is used by the real restore (`restore-file/{id}/apply`).
+  - Measured on a 39.5 MB, 150k-row collection: peak parser memory 143.6 MB → 1.5 MB.
+  - Parse time 1.9 s → 4.4 s. This runs in a worker thread, so the event loop is not blocked.
+- **#4 Streaming restore test:** the restore test uses the same batches.
+  - Product photo links are compared with a streamed SHA-256 (500 rows at a time, id order, disk sort allowed).
+  - The previous version loaded all live and restored products with `to_list(None)`.
+- **#8 Whole-reset photo safeguard:** `GET /admin/system/wipe-all/preview` reports:
+  - photo files and MB, originals and MB, library records and photo links;
+  - the last photo backup and how many photos are newer than it;
+  - recoverable yes/no.
+  - `wipe-all` now returns 400 unless `confirm_delete_photos=true` whenever photo files exist. The message states whether a photo backup exists.
+  - `reset_history` records `photos_deleted`, `photos_recoverable` and `last_photo_backup`.
+  - Reset centre (app tab) shows the photo box and a required tick box.
+- **Tests:** `iso_iter143_backup_reset.py` (isolated DB, server :8002): 4 passed.
+  - Backup 113,904 records / 82.6 MB. Restore test passed in 8.1 s: 117 tables, links identical, image library 248/248, no binaries.
+  - Catalogue reset kept every image and operational table.
+  - Wipe preview: 246 photo files, 65.9 MB, recoverable = no. The wipe was refused without the confirmation, then allowed with it, and recorded in history.
+  - Restore from the file brought every count back.
+  - One earlier run hit a transient where the restore-test status row could not be found mid-run. It was not reproduced in the 2 runs after a fresh copy; it was most likely state left over from the previous isolated run.

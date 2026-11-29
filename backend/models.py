@@ -351,6 +351,9 @@ class WipeAllRequest(BaseModel):
     # Nov 2026 — owner's choice: if the backup fails, the admin may continue
     # the reset anyway after an explicit second confirmation (audited).
     backup_skipped: bool = False
+    # Nov 2026 — a whole reset deletes every photo file too. When photos exist
+    # the admin must tick that they understand (and whether a photo backup exists).
+    confirm_delete_photos: bool = False
 
 
 class SettingsUpdate(BaseModel):
