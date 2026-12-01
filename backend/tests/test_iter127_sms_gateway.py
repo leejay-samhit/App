@@ -268,21 +268,28 @@ def test_17_gateway_off_means_no_challenges_at_all():
 
 # ─────────────────── outgoing / delivery status ───────────────────
 
-def test_18_delivery_status_callback_is_recorded_idempotently():
+def test_18_delivery_status_callback_is_signed_and_idempotent():
+    import sys as _s, os as _o
+    _s.path.insert(0, _o.path.join(_o.path.dirname(__file__), ".."))
+    from core import sms_gateway as _g
+    tok = _g.status_token()
     sms_id = f"sms_test_{RUN}"
+    # unsigned / wrong token → refused, nothing written
+    assert requests.get(f"{API}/v1/sms-gateway/status", params={"id": sms_id, "status": "sent"}, timeout=30).status_code == 401
+    assert requests.get(f"{API}/v1/sms-gateway/status/wrong", params={"id": sms_id, "status": "sent"}, timeout=30).status_code == 401
+    assert MDB.sms_gateway_messages.count_documents({"sms_id": sms_id}) == 0
+    # unknown message id → no new row
+    r = requests.get(f"{API}/v1/sms-gateway/status/{tok}", params={"id": sms_id, "status": "sent"}, timeout=30)
+    assert r.status_code == 200 and r.json()["ok"] is False
+    assert MDB.sms_gateway_messages.count_documents({"sms_id": sms_id}) == 0
+    MDB.sms_gateway_messages.insert_one({"sms_id": sms_id, "status": "queued", "created_at": "2026-12-01T00:00:00+00:00"})
     for status in ("sending", "sent", "delivered"):
-        r = requests.get(f"{API}/v1/sms-gateway/status",
+        r = requests.get(f"{API}/v1/sms-gateway/status/{tok}",
                          params={"id": sms_id, "status": status, "timestamp": now_ms()}, timeout=30)
-        assert r.status_code == 200, r.text
-    row = MDB.sms_gateway_messages.find_one({"sms_id": sms_id})
-    assert row["status"] == "delivered"
+        assert r.status_code == 200 and r.json()["ok"] is True, r.text
+    assert MDB.sms_gateway_messages.find_one({"sms_id": sms_id})["status"] == "delivered"
     assert MDB.sms_gateway_messages.count_documents({"sms_id": sms_id}) == 1
-    # invalid status values are refused
-    assert requests.get(f"{API}/v1/sms-gateway/status",
-                        params={"id": sms_id, "status": "banana", "timestamp": now_ms()},
-                        timeout=30).status_code == 400
-    assert requests.get(f"{API}/v1/sms-gateway/status",
-                        params={"status": "sent", "timestamp": now_ms()}, timeout=30).status_code == 400
+    assert requests.get(f"{API}/v1/sms-gateway/status/{tok}", params={"id": sms_id, "status": "banana"}, timeout=30).status_code == 400
     MDB.sms_gateway_messages.delete_one({"sms_id": sms_id})
 
 

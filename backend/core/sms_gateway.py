@@ -133,6 +133,22 @@ def check_incoming_key(presented: Optional[str]) -> None:
         raise SmsGatewayError("unauthorized", "Unauthorized", status=401)
 
 
+def status_token() -> str:
+    """Secret path token for delivery-status callbacks (the gateway sends
+    those without any header, so the secret travels in the URL we hand it).
+    Derived from the forwarding secret; empty when that isn't configured."""
+    key = (os.environ.get("SMS_GATEWAY_INCOMING_KEY") or "").strip()
+    if not key:
+        return ""
+    return hmac.new(key.encode(), b"sms-status-v1", hashlib.sha256).hexdigest()[:40]
+
+
+def check_status_token(presented: Optional[str]) -> None:
+    expected = status_token()
+    if not expected or not presented or not hmac.compare_digest(presented, expected):
+        raise SmsGatewayError("unauthorized", "Unauthorized", status=401)
+
+
 def _pepper() -> bytes:
     value = (os.environ.get("SMS_CHALLENGE_PEPPER") or "").strip()
     if not value:
@@ -330,8 +346,8 @@ async def send_sms(mobile: str, message: str, status_webhook: Optional[str] = No
         raise SmsGatewayError("bad_message", "An SMS must be between 1 and 1600 characters.")
 
     body: Dict[str, Any] = {"phoneNumber": to_e164(mobile10), "message": text}
-    if status_webhook and status_webhook.startswith("https://"):
-        body["serverWebhookUrl"] = status_webhook
+    if status_webhook and status_webhook.startswith("https://") and status_token():
+        body["serverWebhookUrl"] = f"{status_webhook.rstrip('/')}/{status_token()}"
 
     try:
         async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:

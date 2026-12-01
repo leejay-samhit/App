@@ -240,11 +240,10 @@ export default function AdminSmsGateway() {
             </TouchableOpacity>
 
             <Text style={styles.fieldLabel}>API Gateway → Webhook URL (delivery status)</Text>
-            <Text style={styles.mono} selectable>{cfg.status_webhook_url}</Text>
-            <TouchableOpacity onPress={() => copy(cfg.status_webhook_url, "Status URL")} style={styles.linkBtn}>
-              <Feather name="copy" size={13} color={colors.primary} />
-              <Text style={styles.linkText}>Copy status URL</Text>
-            </TouchableOpacity>
+            <Text style={styles.cardBody} testID="sms-gw-status-url">
+              Nothing to paste — Slangcart adds a secured delivery-status address to every SMS it sends.
+              Leave this field empty in the gateway app.
+            </Text>
 
             <Text style={styles.cardBody}>
               Incoming SMS Forwarding also needs the API key you saved on the server — type the

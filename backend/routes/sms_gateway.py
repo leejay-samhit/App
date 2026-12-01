@@ -291,29 +291,42 @@ async def incoming_sms(
 
 
 @router.get("/v1/sms-gateway/status")
+async def delivery_status_unsigned():
+    """Old unsigned address — refused so nobody can fake delivery updates."""
+    await _bump("failed_webhooks")
+    raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+@router.get("/v1/sms-gateway/status/{token}")
 async def delivery_status(
+    token: str,
     id: str = "",
     status: str = "",
     timestamp: Optional[int] = None,
     error: Optional[str] = None,
 ):
     """Delivery state of an OUTGOING SMS. Sent once, never retried, and it
-    says nothing about customer verification."""
+    says nothing about customer verification. The secret token in the path is
+    added by send_sms to every message's callback URL."""
+    try:
+        sms_gateway.check_status_token(token)
+    except sms_gateway.SmsGatewayError as e:
+        await _bump("failed_webhooks")
+        raise HTTPException(status_code=e.status, detail=e.message)
     allowed = {"sending", "sent", "delivered", "failed", "expired"}
     if not id or status not in allowed:
         raise HTTPException(status_code=400, detail="id and a valid status are required")
-    await db.sms_gateway_messages.update_one(
-        {"sms_id": id},
+    # Only messages this server actually sent can be updated — no new rows.
+    res = await db.sms_gateway_messages.update_one(
+        {"sms_id": str(id)[:80]},
         {"$set": {
-            "sms_id": id,
             "status": status,
             "error": (error or "")[:200] or None,
             "status_at": now_utc().isoformat(),
             "gateway_timestamp": timestamp,
         }},
-        upsert=True,
     )
-    return {"ok": True}
+    return {"ok": bool(res.matched_count)}
 
 
 # ════════════════════════════ admin ════════════════════════════
@@ -334,7 +347,10 @@ async def admin_get_config(_: Dict[str, Any] = Depends(require_admin_role("super
         "api_key_set": sms_gateway.api_key_configured(),
         "incoming_key_set": sms_gateway.incoming_key_configured(),
         "incoming_webhook_url": f"{backend}/api/v1/sms-gateway/incoming" if backend else "/api/v1/sms-gateway/incoming",
-        "status_webhook_url": f"{backend}/api/v1/sms-gateway/status" if backend else "/api/v1/sms-gateway/status",
+        # Added automatically (with its secret token) to every SMS we send;
+        # nothing to paste into the gateway app.
+        "status_webhook_url": "added automatically to each SMS (secured)",
+        "status_webhook_secured": bool(sms_gateway.status_token()),
         "available": await sms_gateway.is_available(),
         "last_incoming_at": cfg.get("last_incoming_at"),
         "last_verified_at": cfg.get("last_verified_at"),

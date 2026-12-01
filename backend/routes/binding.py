@@ -200,8 +200,11 @@ async def sim_auto_start(request: Request, payload: Dict[str, Any] = Body(...),
             "expires_at": (now_utc() + timedelta(seconds=OTP_TTL_SECONDS)).isoformat(),
             "send_status": "sending"}})
         try:
+            from routes.sms_gateway import _public_base
+            base = _public_base()
             sent = await sms_gateway.send_sms(
-                user["phone"], f"<#> {otp} is your Slangcart verification code. Never share it.\n{app_hash}")
+                user["phone"], f"<#> {otp} is your Slangcart verification code. Never share it.\n{app_hash}",
+                status_webhook=f"{base}/api/v1/sms-gateway/status" if base.startswith("https://") else None)
         except sms_gateway.SmsGatewayError as e:
             await db.sms_gateway_challenges.update_one({"id": cid}, {"$set": {
                 "status": "send_failed", "send_status": "failed", "last_failure": e.code,
