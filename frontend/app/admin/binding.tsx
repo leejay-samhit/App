@@ -39,6 +39,7 @@ export default function AdminBinding() {
   const [cfg, setCfg] = useState<Cfg | null>(null);
   const [devs, setDevs] = useState<Dev[]>([]);
   const [events, setEvents] = useState<any[]>([]);
+  const [checks, setChecks] = useState<{ items: any[]; gateway_available: boolean; error?: string }>({ items: [], gateway_available: false });
   const [q, setQ] = useState("");
   const [nums, setNums] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -51,6 +52,7 @@ export default function AdminBinding() {
         api.get<{ events: any[] }>("/admin/binding/audit", { params: { limit: 25 } }),
       ]);
       setCfg(c.data); setDevs(d.data.devices); setEvents(a.data.events);
+      api.get("/admin/binding/verifications", { params: { limit: 30 } }).then((r) => setChecks(r.data)).catch((e) => setChecks({ items: [], gateway_available: false, error: formatApiError(e) }));
       setNums({
         max_devices: String(c.data.max_devices), sim_reverify_days: String(c.data.sim_reverify_days),
         confirm_window_seconds: String(c.data.confirm_window_seconds),
@@ -103,7 +105,7 @@ export default function AdminBinding() {
           refreshControl={<RefreshControl refreshing={false} onRefresh={load} />}>
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Controls</Text>
-            <Toggle label="SIM Binding" sub="SMS from the registered number + this phone confirms the SIM is inside it"
+            <Toggle label="SIM Binding" sub="One tap: a code to the registered number is read automatically on this phone, which also confirms the chosen SIM is inside it"
               value={cfg.sim_binding_enabled} testID="tg-sim"
               onChange={(v: boolean) => patch("/admin/binding/config", { sim_binding_enabled: v })} />
             <Toggle label="Device Binding" sub="Each installation must be authorised on its own"
@@ -164,6 +166,25 @@ export default function AdminBinding() {
                 <TouchableOpacity onPress={() => revoke(d)} style={styles.iconBtn} testID={`revoke-${d.device_id}`}>
                   <Feather name="x-circle" size={18} color={colors.error} />
                 </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+
+          <View style={styles.card} testID="binding-verifications">
+            <Text style={styles.cardTitle}>
+              Recent SIM checks{checks.error ? "" : ` · gateway ${checks.gateway_available ? "online" : "unavailable"}`}
+            </Text>
+            {checks.error ? <Text style={styles.sub}>Could not load SIM checks: {checks.error}</Text> : checks.items.length === 0 ? <Text style={styles.sub}>No SIM checks yet.</Text> : checks.items.map((v) => (
+              <View key={v.id} style={styles.devRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>{v.mobile || "—"} · {v.status}{v.last_failure ? ` · ${v.last_failure}` : ""}</Text>
+                  <Text style={styles.sub}>
+                    #{v.id} · user {String(v.user_id).slice(0, 10)} · {v.method === "auto_code" ? "one-tap code" : "customer SMS"}
+                    {v.send_status ? ` · SMS ${v.send_status}` : ""} · SIM {v.sim_slot == null ? "—" : v.sim_slot + 1}
+                    {v.method === "auto_code" ? " (chosen by customer)" : ""} · {when(v.created_at)}
+                    {v.sim_bound ? ` · bound, last verified ${when(v.last_verified_at)}` : " · not bound"}
+                  </Text>
+                </View>
               </View>
             ))}
           </View>

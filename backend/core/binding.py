@@ -409,7 +409,11 @@ async def confirm(user: Dict[str, Any], device: Dict[str, Any], challenge_id: st
         "mnc": match["mnc"],
         "is_esim": match["is_esim"],
         "status": "active",
-        "evidence": "sms_sender_match+device_reported_sim",
+        # An auto-read code proves the number's SMS reached THIS handset; it cannot
+        # prove which slot received it, so the slot is the customer's own choice.
+        "evidence": ("gateway_code_received_on_device+device_reported_sim" if ch.get("mode") == "mt_otp"
+                     else "sms_sender_match+device_reported_sim"),
+        "slot_proven": ch.get("mode") != "mt_otp",
         "challenge_id": ch["id"],
         "verified_at": now.isoformat(),
         "expires_at": (now + timedelta(days=int(policy["sim_reverify_days"]))).isoformat(),

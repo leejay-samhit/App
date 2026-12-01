@@ -300,6 +300,7 @@ async def claim_challenge(sender10: str, challenge: str, event_id: str) -> Optio
             "challenge_hash": hash_challenge(challenge),
             "status": "pending",
             "expires_at": {"$gt": now},
+            "mode": {"$ne": "mt_otp"},   # auto-read codes are never accepted as a customer-sent SMS
         },
         {"$set": {
             "status": "verified",

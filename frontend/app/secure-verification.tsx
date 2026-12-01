@@ -2,15 +2,20 @@
  * Secure chat verification (Jun 2027) — three separate checks:
  *   1. Mobile number  (WhatsApp code via OTPly)
  *   2. This device    (this Slangcart installation is authorised)
- *   3. SIM in phone   (SMS from the registered number + this phone confirms
- *                      the selected SIM is still inside it)
+ *   3. SIM in phone   One tap: the central gateway texts a code to the
+ *                      registered number, Google's SMS Retriever hands it to
+ *                      this app (no SMS permission), the app submits it with a
+ *                      fresh SIM reading and the SERVER decides. Proves the
+ *                      number's SMS reached this phone — not which slot.
+ *                      Older builds without the Retriever fall back to the
+ *                      customer sending an SMS from Messages.
  * Every result shown here comes from the server. Shopping, wallet, orders,
  * KYC and profile never depend on this screen.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
-  Platform, Linking, RefreshControl,
+  Platform, Linking, RefreshControl, TextInput,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -22,7 +27,9 @@ import {
   checkPhonePermission, loadDeviceCreds, readSimsForServer, registerDevice,
   requestPhonePermission, PhonePermission,
 } from "../src/device-binding";
-import { isNativeAvailable, SimSub } from "../modules/sim-binding";
+import {
+  isNativeAvailable, SimSub, isRetrieverAvailable, getAppHash, startSmsRetriever, stopSmsRetriever, onSmsRetrieved,
+} from "../modules/sim-binding";
 import { colors, radii, spacing } from "../src/theme";
 
 type Status = {
@@ -68,11 +75,17 @@ export default function SecureVerification() {
   const [sims, setSims] = useState<SimSub[]>([]);
   const [picked, setPicked] = useState<SimSub | null>(null);
   const [challenge, setChallenge] = useState<{ id: string; send_to: string; message: string } | null>(null);
-  const [phase, setPhase] = useState<"idle" | "waiting" | "confirming">("idle");
+  const [phase, setPhase] = useState<"idle" | "sending" | "waiting" | "confirming" | "timeout" | "failed" | "done">("idle");
+  const [manualCode, setManualCode] = useState("");
   const poll = useRef<ReturnType<typeof setInterval> | null>(null);
+  const waitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoId = useRef<string | null>(null);
 
-  const stop = () => { if (poll.current) { clearInterval(poll.current); poll.current = null; } };
-  useEffect(() => stop, []);
+  const stop = () => {
+    if (poll.current) { clearInterval(poll.current); poll.current = null; }
+    if (waitTimer.current) { clearTimeout(waitTimer.current); waitTimer.current = null; }
+  };
+  useEffect(() => () => { stop(); stopSmsRetriever(); }, []);
 
   const load = useCallback(async () => {
     if (!userId) return;
@@ -126,6 +139,59 @@ export default function SecureVerification() {
       setMsg(formatApiError(e));
       await load();
     }
+  };
+
+  // ── One tap: Verify mobile → code sent → auto-read → server validates ──
+  const submitCode = async (code: string) => {
+    const id = autoId.current;
+    if (!id) return;
+    stop(); setPhase("confirming"); setMsg("");
+    try {
+      const reading = await readSimsForServer();      // re-read the SIMs NOW, on this phone
+      await api.post("/sim-binding/auto-confirm", { challenge_id: id, code, reading });
+      autoId.current = null; setManualCode("");
+      setPhase("done");
+      await load();
+    } catch (e: any) {
+      const c = e?.response?.data?.detail?.code;
+      setMsg(formatApiError(e));
+      // A wrong typed code can be retyped; anything else needs a fresh start.
+      if (c === "invalid_code" && !/Too many/.test(formatApiError(e))) setPhase("timeout");
+      else { autoId.current = null; setPhase("failed"); await load(); }
+    }
+  };
+
+  useEffect(() => {
+    const sub = onSmsRetrieved((r) => {
+      if (!autoId.current) return;
+      if (r.status === "ok" && r.code) submitCode(r.code);
+      else { stop(); setPhase("timeout"); }
+    });
+    return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const startAuto = async () => {
+    if (!picked) { setMsg("Choose the SIM that holds your registered number."); return; }
+    if (busy || phase === "sending" || phase === "waiting" || phase === "confirming") return;
+    const hash = getAppHash();
+    if (!hash) return start();                          // cannot compute the hash → Messages fallback
+    setBusy(true); setMsg(""); setManualCode(""); setPhase("sending");
+    try {
+      const listening = await startSmsRetriever();      // listen BEFORE the code is sent
+      const reading = await readSimsForServer();
+      const { data } = await api.post<any>("/sim-binding/auto-start", { sim: picked, reading, app_hash: hash });
+      autoId.current = data.challenge_id;
+      stop();
+      if (!listening) { setPhase("timeout"); return; }  // Play services unavailable → type the code
+      setPhase("waiting");
+      waitTimer.current = setTimeout(() => { if (autoId.current) setPhase("timeout"); }, 120000);
+    } catch (e) {
+      stopSmsRetriever();
+      autoId.current = null;
+      setPhase("failed");
+      setMsg(formatApiError(e));
+    } finally { setBusy(false); }
   };
 
   const start = async () => {
@@ -223,8 +289,8 @@ export default function SecureVerification() {
 
           <Step n={3} title="SIM in this phone" ok={s.sim.bound} required={s.sim.required} testID="step-sim">
             {s.sim.bound ? (
-              <Text style={styles.body2}>
-                Confirmed on SIM {(s.sim.slot_index ?? 0) + 1}{s.sim.carrier ? ` · ${s.sim.carrier}` : ""}.
+              <Text style={styles.body2} testID="step-sim-done">
+                {phase === "done" ? "Verification successful. " : ""}Confirmed on SIM {(s.sim.slot_index ?? 0) + 1}{s.sim.carrier ? ` · ${s.sim.carrier}` : ""}.
                 {s.sim.expires_at ? ` Re-check due ${new Date(s.sim.expires_at).toLocaleDateString("en-IN")}.` : ""}
               </Text>
             ) : !st.policy.sim_binding_enabled ? (
@@ -273,27 +339,52 @@ export default function SecureVerification() {
                         </TouchableOpacity>
                       ))}
                     </View>
-                    {phase === "idle" ? (
+                    {phase === "idle" || phase === "done" || phase === "failed" ? (
                       <>
-                        <Text style={styles.small}>
-                          We&apos;ll open Messages with a one-time code. Press Send there, choosing the same SIM.
-                          Standard SMS charges apply.
-                        </Text>
-                        <TouchableOpacity style={[styles.btnSolid, busy && { opacity: 0.6 }]} onPress={start}
+                        {phase === "failed" ? (
+                          <Text style={styles.warn} testID="step-sim-failed">Verification failed. Please try again.</Text>
+                        ) : null}
+                        {!isRetrieverAvailable() ? (
+                          <Text style={styles.small}>
+                            We&apos;ll open Messages with a one-time code. Press Send there, choosing the same SIM.
+                            Standard SMS charges apply.
+                          </Text>
+                        ) : null}
+                        <TouchableOpacity style={[styles.btnSolid, busy && { opacity: 0.6 }]}
+                          onPress={isRetrieverAvailable() ? startAuto : start}
                           disabled={busy} testID="step-sim-go">
                           {busy ? <ActivityIndicator color={colors.primaryFg} />
-                            : <Text style={styles.btnSolidText}>Verify SIM</Text>}
+                            : <Text style={styles.btnSolidText}>{phase === "failed" ? "Try again" : "Verify mobile"}</Text>}
                         </TouchableOpacity>
                       </>
+                    ) : phase === "timeout" ? (
+                      <View style={styles.wait} testID="step-sim-timeout">
+                        <Text style={styles.body2}>
+                          The code didn&apos;t arrive automatically. If you received it, enter it below, or try again.
+                        </Text>
+                        <TextInput value={manualCode} onChangeText={(t) => setManualCode(t.replace(/\D/g, "").slice(0, 6))}
+                          keyboardType="number-pad" maxLength={6} placeholder="6-digit code"
+                          placeholderTextColor={colors.textMuted} style={styles.codeInput}
+                          autoComplete="sms-otp" textContentType="oneTimeCode" testID="step-sim-code" />
+                        <TouchableOpacity style={[styles.btnSolid, manualCode.length !== 6 && { opacity: 0.6 }]}
+                          disabled={manualCode.length !== 6} onPress={() => submitCode(manualCode)} testID="step-sim-code-go">
+                          <Text style={styles.btnSolidText}>Confirm code</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.btn} onPress={startAuto} disabled={busy} testID="step-sim-retry">
+                          <Text style={styles.btnText}>Send a new code</Text>
+                        </TouchableOpacity>
+                      </View>
                     ) : (
-                      <View style={styles.wait}>
+                      <View style={styles.wait} testID="step-sim-progress">
                         <ActivityIndicator color={colors.primary} />
                         <Text style={styles.body2}>
-                          {phase === "confirming" ? "SMS received — checking the SIM is in this phone…"
+                          {phase === "sending" ? "Sending verification request…"
+                            : phase === "confirming" ? "Checking your verification…"
+                            : isRetrieverAvailable() ? "Waiting for verification… this usually takes a few seconds."
                             : "Waiting for your SMS… keep the SIM in this phone."}
                         </Text>
-                        {challenge && phase === "waiting" ? (
-                          <TouchableOpacity style={styles.btn} onPress={() => openComposer(challenge.send_to, challenge.message)}>
+                        {challenge && phase === "waiting" && !isRetrieverAvailable() ? (
+                          <TouchableOpacity style={styles.btn} onPress={() => openComposer(challenge.send_to, challenge.message)} testID="step-sim-reopen">
                             <Text style={styles.btnText}>Open Messages again</Text>
                           </TouchableOpacity>
                         ) : null}
@@ -336,6 +427,8 @@ const styles = StyleSheet.create({
   btn: { minHeight: 46, borderRadius: radii.button, borderWidth: 1.5, borderColor: colors.primary,
     alignItems: "center", justifyContent: "center" },
   btnText: { fontSize: 14, fontWeight: "800", color: colors.primary },
+  codeInput: { minHeight: 48, borderRadius: radii.button, borderWidth: 1, borderColor: colors.border,
+    paddingHorizontal: 14, fontSize: 18, letterSpacing: 4, color: colors.textMain, backgroundColor: colors.surface },
   btnSolid: { minHeight: 48, borderRadius: radii.button, backgroundColor: colors.primary,
     alignItems: "center", justifyContent: "center" },
   btnSolidText: { fontSize: 15, fontWeight: "800", color: colors.primaryFg },

@@ -1,0 +1,32 @@
+{
+  "summary": "Tested the one-tap SIM verification admin monitor and the web fallback. Backend: 9 of 9 pass against the public URL. GET /api/admin/binding/verifications gives 401 with no login, 403 for a buyer and 200 for the super admin with items[] (0 items in this DB) and gateway_available=false. Rows contain no codes, hashes, gateway numbers or unmasked mobiles. auto-start gives 401 with no login and 400 bad_app_hash for a buyer sending app_hash 'x'; the hash is checked before the device, so no device header was needed. No auto-start was sent with a valid hash, so no real SMS went out. Frontend at 375x667: /admin/binding shows the binding-verifications card ('Recent SIM checks · gateway unavailable' / 'No SIM checks yet.'). The Controls (6 toggles), Limits (inputs + Save), Devices (search works) and Recent security events cards all render, and no 10-13 digit numbers appear on the page. /secure-verification shows all 3 steps with no console errors. Live policy has sim_binding_enabled=false, so Step 3 shows 'SIM check is not switched on', which is correct. With the binding-status response changed in the browser to sim_binding_enabled=true (no DB change), Step 3 shows step-sim-unsupported (Android-only message), with no crash and no gateway number.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "GET /api/admin/binding/verifications", "issue": "N+1 queries: one sim_device_bindings.find_one per distinct user (up to 200 rows). Use a single $in query."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "admin/binding verifications load", "issue": "The /admin/binding/verifications call uses .catch(() => {}). On 4xx/5xx the card falsely shows 'gateway unavailable' / 'No SIM checks yet.' instead of an error state. Reference: /app/frontend/app/admin/binding.tsx:55", "affected_testIDs": ["binding-verifications"]}
+    ],
+    "design_issues": [
+      {"screen": "admin/binding", "issues": ["A SIM check row with a null sim_slot shows 'SIM 1' ((v.sim_slot ?? 0) + 1). Show '—' instead. Reference: admin/binding.tsx:183"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter153_sim_verifications_admin.py", "/app/test_reports/pytest/iter153.xml"],
+  "action_items": [
+    "Optional: show an error state in the binding-verifications card when the API call fails, instead of swallowing it (admin/binding.tsx:55).",
+    "Optional: batch the sim_device_bindings lookup in admin_verifications (binding.py:404-412).",
+    "Optional: add a testID to the 'Open Messages again' button (secure-verification.tsx:387)."
+  ],
+  "critical_code_review_comments": [
+    "binding.py: the bad_app_hash check runs before device/policy checks. This is fine and cheap, but it still uses up the 10/hour auto-start rate limit.",
+    "binding.py admin_config uses __import__('datetime').timedelta inline even though timedelta is already imported (cosmetic)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter153_sim_verifications_admin.py"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "100% (admin card + secure-verification web Step 3)"},
+  "seed_data_creation": "None. No DB writes; the Step-3 'policy on' case was simulated with a Playwright route that changed the binding-status response in the browser.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Frontend env key is EXPO_PUBLIC_BACKEND_URL (not EXPO_BACKEND_URL). The test reads either. Run: EXPO_PUBLIC_BACKEND_URL=... pytest tests/test_iter153_sim_verifications_admin.py. Live config has sim_binding_enabled=false and the gateway is unavailable. Never call auto-start with a valid 11-character hash on the live backend."
+}

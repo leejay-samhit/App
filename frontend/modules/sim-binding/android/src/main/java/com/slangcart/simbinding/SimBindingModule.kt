@@ -1,9 +1,17 @@
 package com.slangcart.simbinding
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Base64
+import com.google.android.gms.auth.api.phone.SmsRetriever
+import com.google.android.gms.common.api.CommonStatusCodes
+import com.google.android.gms.common.api.Status
+import expo.modules.kotlin.Promise
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import java.security.MessageDigest
@@ -25,6 +33,9 @@ import expo.modules.kotlin.modules.ModuleDefinition
  *   • No phone number is read off the SIM — even where the OS would offer
  *     one it is unreliable and is not proof of ownership.
  *   • No SMS is read or sent. The app holds no SMS permission at all.
+ *     One-tap verification uses Google's SMS Retriever: Play services hands
+ *     this app only the single SMS ending with its own app hash; we pass on
+ *     just the 6-digit code, never the message text.
  *
  * WHAT IT PROVES
  *   Presence only. "A SIM is in this handset" is NOT "this number belongs to
@@ -34,6 +45,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class SimBindingModule : Module() {
 
   private var listener: SubscriptionManager.OnSubscriptionsChangedListener? = null
+  private var smsReceiver: BroadcastReceiver? = null
 
   private val context: Context?
     get() = appContext.reactContext
@@ -41,7 +53,23 @@ class SimBindingModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SimBinding")
 
-    Events("onSubscriptionsChanged")
+    Events("onSubscriptionsChanged", "onSmsRetrieved")
+
+    // 11-char hash Google matches against the end of the verification SMS.
+    // Computed from THIS install's signing certificate, so it is always right
+    // for the build on the phone (debug, upload or Play-signed).
+    Function("getAppHash") {
+      appHash()
+    }
+
+    // Listens for up to 5 minutes. Resolves true once listening.
+    AsyncFunction("startSmsRetriever") { promise: Promise ->
+      startRetriever(promise)
+    }
+
+    Function("stopSmsRetriever") {
+      stopRetriever()
+    }
 
     Function("isSupported") {
       val ctx = context ?: return@Function false
@@ -79,6 +107,7 @@ class SimBindingModule : Module() {
 
     OnDestroy {
       stopObserving()
+      stopRetriever()
     }
   }
 
@@ -221,6 +250,83 @@ class SimBindingModule : Module() {
     "apiLevel" to Build.VERSION.SDK_INT,
     "detail" to detail,
   )
+
+  // ── SMS Retriever ──────────────────────────────────────────────────────
+  private fun appHash(): String {
+    val ctx = context ?: return ""
+    return try {
+      val pkg = ctx.packageName
+      val sig = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val info = ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+        info.signingInfo?.apkContentsSigners?.firstOrNull()
+      } else {
+        @Suppress("DEPRECATION")
+        ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures?.firstOrNull()
+      } ?: return ""
+      val md = MessageDigest.getInstance("SHA-256")
+      md.update("$pkg ${sig.toCharsString()}".toByteArray(Charsets.UTF_8))
+      val nine = md.digest().copyOfRange(0, 9)
+      Base64.encodeToString(nine, Base64.NO_PADDING or Base64.NO_WRAP).substring(0, 11)
+    } catch (e: Exception) {
+      ""
+    }
+  }
+
+  private fun startRetriever(promise: Promise) {
+    val app = context?.applicationContext ?: run { promise.resolve(false); return }
+    stopRetriever()
+    val r = object : BroadcastReceiver() {
+      override fun onReceive(c: Context?, intent: Intent?) {
+        if (intent?.action != SmsRetriever.SMS_RETRIEVED_ACTION) return
+        val extras = intent.extras ?: return
+        val status: Status? = if (Build.VERSION.SDK_INT >= 33) {
+          extras.getParcelable(SmsRetriever.EXTRA_STATUS, Status::class.java)
+        } else {
+          @Suppress("DEPRECATION")
+          extras.get(SmsRetriever.EXTRA_STATUS) as? Status
+        }
+        try {
+          when (status?.statusCode) {
+            CommonStatusCodes.SUCCESS -> {
+              val msg = extras.getString(SmsRetriever.EXTRA_SMS_MESSAGE) ?: ""
+              val code = Regex("(?<!\\d)(\\d{6})(?!\\d)").find(msg)?.groupValues?.get(1) ?: ""
+              sendEvent("onSmsRetrieved", mapOf("status" to if (code.isEmpty()) "no_code" else "ok", "code" to code))
+            }
+            CommonStatusCodes.TIMEOUT -> sendEvent("onSmsRetrieved", mapOf("status" to "timeout", "code" to ""))
+            else -> sendEvent("onSmsRetrieved", mapOf("status" to "error", "code" to ""))
+          }
+        } catch (e: Exception) {
+          // Never crash from a system broadcast.
+        }
+        stopRetriever()
+      }
+    }
+    try {
+      val filter = IntentFilter(SmsRetriever.SMS_RETRIEVED_ACTION)
+      if (Build.VERSION.SDK_INT >= 33) {
+        app.registerReceiver(r, filter, SmsRetriever.SEND_PERMISSION, null, Context.RECEIVER_EXPORTED)
+      } else {
+        app.registerReceiver(r, filter, SmsRetriever.SEND_PERMISSION, null)
+      }
+      smsReceiver = r
+      SmsRetriever.getClient(app).startSmsRetriever()
+        .addOnSuccessListener { promise.resolve(true) }
+        .addOnFailureListener { stopRetriever(); promise.resolve(false) }
+    } catch (e: Exception) {
+      stopRetriever()
+      promise.resolve(false)
+    }
+  }
+
+  private fun stopRetriever() {
+    val r = smsReceiver ?: return
+    smsReceiver = null
+    try {
+      context?.applicationContext?.unregisterReceiver(r)
+    } catch (e: Exception) {
+      // Already unregistered.
+    }
+  }
 
   // ── Change observation ─────────────────────────────────────────────────
   private fun startObserving() {

@@ -45,8 +45,15 @@ type NativeSimBinding = {
   hasPermission: () => boolean;
   getSimStatus: () => Promise<SimReading>;
   listSubscriptions: (salt: string) => Promise<SimReading & { subs: SimSub[] }>;
-  addListener: (event: "onSubscriptionsChanged", cb: (r: SimReading) => void) => EventSubscription;
+  addListener: ((event: "onSubscriptionsChanged", cb: (r: SimReading) => void) => EventSubscription)
+    & ((event: "onSmsRetrieved", cb: (r: SmsRetrieved) => void) => EventSubscription);
+  getAppHash?: () => string;
+  startSmsRetriever?: () => Promise<boolean>;
+  stopSmsRetriever?: () => void;
 };
+
+/** What Google's SMS Retriever handed us — only the 6-digit code, never the SMS text. */
+export type SmsRetrieved = { status: "ok" | "timeout" | "no_code" | "error"; code: string };
 
 const native = requireOptionalNativeModule<NativeSimBinding>("SimBinding");
 
@@ -95,6 +102,37 @@ export function onSimChanged(cb: (r: SimReading) => void): { remove: () => void 
   if (!isNativeAvailable()) return { remove: () => {} };
   try {
     const sub = native!.addListener("onSubscriptionsChanged", cb);
+    return { remove: () => sub.remove() };
+  } catch {
+    return { remove: () => {} };
+  }
+}
+
+/** True only on an Android build that contains the SMS Retriever (older builds fall back to Messages). */
+export function isRetrieverAvailable(): boolean {
+  return isNativeAvailable() && typeof native!.getAppHash === "function" && typeof native!.startSmsRetriever === "function";
+}
+
+export function getAppHash(): string {
+  if (!isRetrieverAvailable()) return "";
+  try { return native!.getAppHash!() || ""; } catch { return ""; }
+}
+
+/** Start listening (up to 5 min) BEFORE the code is sent. Resolves false if Play services refused. */
+export async function startSmsRetriever(): Promise<boolean> {
+  if (!isRetrieverAvailable()) return false;
+  try { return !!(await native!.startSmsRetriever!()); } catch { return false; }
+}
+
+export function stopSmsRetriever(): void {
+  if (!isRetrieverAvailable()) return;
+  try { native!.stopSmsRetriever!(); } catch { /* nothing to stop */ }
+}
+
+export function onSmsRetrieved(cb: (r: SmsRetrieved) => void): { remove: () => void } {
+  if (!isRetrieverAvailable()) return { remove: () => {} };
+  try {
+    const sub = native!.addListener("onSmsRetrieved", cb);
     return { remove: () => sub.remove() };
   } catch {
     return { remove: () => {} };

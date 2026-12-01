@@ -3339,3 +3339,4 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - Frontend: src/campaign.tsx (banner/backdrop, cached offline, refresh on pincode change), app/admin/campaigns.tsx editor + preview; checkout/cart/wallet/payment/KYC stay plain.
 - Tests: tests/iso_iter150_campaigns.py (3), tests/test_iter151_campaigns_api.py (12) pass. Report iteration_145.
 - NOT done yet: asset library & AI artwork review, merchandising sections beyond banner, analytics, separate Web app parity, real Android check.
+- Dec 2026: One-tap SIM verification (gateway code + Google SMS Retriever). See memory/SIM_ONE_TAP_VERIFICATION_REPORT_2026-12.md

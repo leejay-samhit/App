@@ -28,6 +28,7 @@ def safeExtGet(prop, fallback) {
 }
 
 repositories {
+  google()
   mavenCentral()
 }
 
@@ -36,4 +37,7 @@ dependencies {
   // telephony SDKs, nothing that reads subscriber identifiers.
   implementation project(':expo-modules-core')
   implementation "org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion ?: '2.0.21'}"
+  // Google SMS Retriever: hands this app ONLY the one SMS that ends with its
+  // 11-character app hash. Needs no SMS permission and never reads the inbox.
+  implementation "com.google.android.gms:play-services-auth-api-phone:18.1.0"
 }
