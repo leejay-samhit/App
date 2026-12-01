@@ -3835,9 +3835,22 @@ async def _finish_whole_reset(job: Dict[str, Any]) -> None:
 # ------------------ Admin: Settings (Payout Structure) ------------------
 
 
+_SETTINGS_SECRET_WORDS = ("secret", "password", "token", "api_key", "private_key")
+
+
+def _redact_settings(doc: Any) -> Any:
+    """Never send secrets (payment-gateway secret, super-password hash …) to the
+    app. Super admins manage the Razorpay key on /admin/payment-gateway, which
+    only ever shows it masked."""
+    if isinstance(doc, dict):
+        return {k: _redact_settings(v) for k, v in doc.items()
+                if not any(w in k.lower() for w in _SETTINGS_SECRET_WORDS)}
+    return doc
+
+
 @api_router.get("/admin/settings")
 async def admin_get_settings(_: Dict[str, Any] = Depends(require_admin)):
-    return await get_settings()
+    return _redact_settings(await get_settings())
 
 
 @api_router.put("/admin/settings")
@@ -3850,7 +3863,7 @@ async def admin_update_settings(payload: SettingsUpdate, admin: Dict[str, Any] =
         {"$set": update},
         upsert=True,
     )
-    return await get_settings()
+    return _redact_settings(await get_settings())
 
 
 # ------------------ Health ------------------

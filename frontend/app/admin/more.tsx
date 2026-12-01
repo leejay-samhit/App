@@ -48,6 +48,9 @@ const ITEMS = [
   { icon: "file-text", label: "Legal pages (editable)", route: "/admin/legal-pages" },
 ];
 
+// Only super admins can open these (the server refuses everyone else too).
+const SUPER_ONLY = new Set(["/admin/payment-gateway", "/admin/admin-logins"]);
+
 // Store-related items grouped together so admin can manage products + customer-facing shop UI in one place.
 const STORE_ITEMS = [
   { icon: "package", label: "Products", route: "/admin/products", hint: "Manage catalog · stock · pricing" },
@@ -120,7 +123,7 @@ export default function More() {
 
         <Text style={styles.sectionLabel}>OPERATIONS</Text>
         <View style={styles.tileGrid}>
-          {ITEMS.map((it) => (
+          {ITEMS.filter((it) => isSuperAdmin || !SUPER_ONLY.has(it.route)).map((it) => (
             <TouchableOpacity
               key={it.route}
               style={styles.tile}

@@ -58,6 +58,8 @@ const HIDDEN = [
   "image-library", "data-safety",
   // Nov 2026 — campaigns & festivals (More only).
   "campaigns",
+  // Dec 2026 — admin sign-in alerts (More only).
+  "admin-logins",
 ];
 
 export default function AdminLayout() {
