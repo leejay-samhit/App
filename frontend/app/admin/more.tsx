@@ -29,6 +29,7 @@ const ITEMS = [
   { icon: "users", label: "All vendors", route: "/admin/vendors" },
   { icon: "edit-3", label: "Branding & theme", route: "/admin/branding" },
   { icon: "calendar", label: "Campaigns & festivals", route: "/admin/campaigns" },
+  { icon: "shield", label: "Admin sign-ins", route: "/admin/admin-logins" },
   { icon: "smartphone", label: "Recharge options", route: "/admin/recharge-options" },
   { icon: "hard-drive", label: "Data backups", route: "/admin/backups" },
   { icon: "gift", label: "Cashback & Excel reports", route: "/admin/cashback" },

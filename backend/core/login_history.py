@@ -141,8 +141,39 @@ async def record_login(
                 )
             except Exception as e:  # pragma: no cover - push is best-effort
                 logger.info(f"new-device push skipped: {e}")
+        if user.get("role") == "admin":
+            await _alert_admins(doc, user)
         doc.pop("_id", None)
         return doc
     except Exception as e:
         logger.warning(f"record_login failed (non-blocking): {e}")
         return {}
+
+
+async def _alert_admins(doc: Dict[str, Any], user: Dict[str, Any]) -> None:
+    """Every admin/staff sign-in → in-app + push alert to all super admins (and the admin).
+
+    Only the device, platform and time go into the alert — never tokens or the IP
+    (the IP is visible on the Admin sign-ins screen). Never raises.
+    """
+    try:
+        from datetime import timedelta, timezone
+        supers = await db.users.find(
+            {"role": "admin", "is_blocked": {"$ne": True},
+             "$or": [{"admin_role": {"$in": [None, "", "super_admin"]}}, {"admin_role": {"$exists": False}}]},
+            {"_id": 0, "id": 1},
+        ).to_list(100)
+        ids = list(dict.fromkeys([s["id"] for s in supers] + [user["id"]]))[:100]
+        ist = (now_utc().astimezone(timezone(timedelta(hours=5, minutes=30)))).strftime("%d %b, %I:%M %p")
+        who = user.get("name") or user.get("email") or "An admin"
+        body = (f"{who} signed in on {doc['device_label']} ({doc['platform']}) at {ist} IST"
+                f"{' — first time on this device' if doc.get('is_new_device') else ''}. "
+                "If this wasn't expected, sign that device out from Admin sign-ins.")
+        for uid in ids:
+            await create_notification(uid, "security", "Admin sign-in", body,
+                                      extra={"action_url": "/admin/admin-logins", "login_id": doc["id"]}, push=False)
+        from routes.push import send_push
+        await send_push(recipients=ids, data={"title": "Admin sign-in", "message": body, "url": "/admin/admin-logins"},
+                        idempotency_key=f"adminlogin-{doc['id']}", category="login_alerts")
+    except Exception as e:  # pragma: no cover - alerts are best-effort
+        logger.info(f"admin sign-in alert skipped: {e}")

@@ -3340,3 +3340,4 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - Tests: tests/iso_iter150_campaigns.py (3), tests/test_iter151_campaigns_api.py (12) pass. Report iteration_145.
 - NOT done yet: asset library & AI artwork review, merchandising sections beyond banner, analytics, separate Web app parity, real Android check.
 - Dec 2026: One-tap SIM verification (gateway code + Google SMS Retriever). See memory/SIM_ONE_TAP_VERIFICATION_REPORT_2026-12.md
+- Dec 2026: Vendor location refresh now foreground-only (no background location / foreground service; READ_MEDIA_IMAGES & USE_FINGERPRINT blocked). Admin sign-in alerts to all super admins + /admin/admin-logins screen.

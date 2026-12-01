@@ -87,3 +87,25 @@ async def admin_login_history(
         raise HTTPException(status_code=404, detail="User not found")
     rows = _decorate(await _rows(user_id, limit), list(target.get("active_session_ids") or []), "")
     return {"email": target.get("email"), "items": rows}
+
+
+@router.get("/admin/admin-logins")
+async def admin_logins(
+    limit: int = Query(100, ge=1, le=300),
+    _: Dict[str, Any] = Depends(require_admin_role("super_admin")),
+):
+    """Every recent admin/staff sign-in, newest first (super admins only)."""
+    admins = await db.users.find({"role": "admin"}, {"_id": 0, "id": 1, "name": 1, "email": 1, "admin_role": 1}).to_list(500)
+    by_id = {a["id"]: a for a in admins}
+    rows = await db.login_history.find(
+        {"user_id": {"$in": list(by_id)}},
+        {"_id": 0, "id": 1, "user_id": 1, "session_id": 1, "device_label": 1, "platform": 1, "ip": 1,
+         "method": 1, "is_new_device": 1, "created_at": 1},
+    ).sort("created_at", -1).to_list(limit)
+    live = {a["id"]: set(a.get("active_session_ids") or []) async for a in
+            db.users.find({"id": {"$in": list(by_id)}}, {"_id": 0, "id": 1, "active_session_ids": 1})}
+    for r in rows:
+        a = by_id.get(r["user_id"], {})
+        r.update({"name": a.get("name"), "email": a.get("email"), "admin_role": a.get("admin_role") or "super_admin",
+                  "is_active": r.pop("session_id", None) in live.get(r["user_id"], set())})
+    return {"items": rows}

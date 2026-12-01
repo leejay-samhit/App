@@ -81,7 +81,7 @@ export default function DashboardScreen() {
     try {
       await api.patch("/services/me/availability", { status: s });
       try { await refreshUser(); } catch {}
-      // Tie the 30-min background location heartbeat to availability:
+      // Tie the while-app-open location refresh to availability:
       //   Available / Busy → start tracker + push a fresh fix right away so
       //                      customers see the new distance immediately.
       //   Offline          → stop the tracker (we won't be shown in search

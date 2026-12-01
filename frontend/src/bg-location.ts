@@ -1,182 +1,81 @@
 // ----------------------------------------------------------------------------
-// Provider background location heartbeat (June 2026)
+// Provider location refresh — WHILE THE APP IS OPEN ONLY (Dec 2026)
 // ----------------------------------------------------------------------------
-// Goal: keep every approved service provider's `service_location` fresh on the
-// backend so customers see accurate "nearby-first" distances even when the
-// provider hasn't opened the app in a day. Cadence ≈ 30 minutes.
-//
-// How it works:
-// 1. We register a `TaskManager` task named `PROVIDER_LOCATION_TASK_V1` at
-//    module load (must be at module top level so it survives JS-engine
-//    restarts inside the background context).
-// 2. When a provider logs in / toggles availability to "available" or "busy"
-//    we call `startBackgroundProviderLocation()`. That asks for foreground +
-//    background location permission and then calls
-//    `Location.startLocationUpdatesAsync` with `timeInterval: 30 min` and
-//    `distanceInterval: 250 m` — whichever comes first.
-// 3. The OS wakes the app every ~30 min (or when the provider moves >250 m)
-//    and hands a location batch to the task. The task POSTs
-//    `{lat, lng, accuracy_m, sharing: true}` to `/api/service/me/location`.
-// 4. If the network call fails (offline / token expired) the task silently
-//    returns — the next OS-scheduled tick will try again. The server keeps
-//    showing the *last successful* location to customer searches, which is
-//    exactly the "offline = show last known" UX the user asked for.
-// 5. On logout or availability = "offline" we call
-//    `stopBackgroundProviderLocation()` which unregisters the task.
-//
-// IMPORTANT: this whole module is no-op on web (no TaskManager) and requires
-// a native/dev build to actually run — Expo Go does NOT support background
-// location updates.
+// Keeps an approved provider's `service_location` fresh so customers see
+// accurate "nearby-first" distances. Google Play rarely approves background
+// location for this, so the app no longer asks for "Allow all the time" and
+// runs no background location service:
+//   • a fix is pushed when the provider goes Available/Busy,
+//   • every time the app comes back to the foreground,
+//   • and every 10 minutes while the app stays open.
+// The server keeps showing the last good location when the app is closed.
+// Older builds may still have the old background task registered — it is
+// stopped here the first time this code runs.
 // ----------------------------------------------------------------------------
 
-import { Platform } from "react-native";
+import { AppState, AppStateStatus, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getAuthToken } from "./api";
 import * as Location from "expo-location";
-import * as TaskManager from "expo-task-manager";
 
-const TASK_NAME = "PROVIDER_LOCATION_TASK_V1";
+const LEGACY_TASK_NAME = "PROVIDER_LOCATION_TASK_V1";
 const LAST_PUSH_KEY = "bg_location_last_push_at_v1";
 const LAST_FIX_KEY = "bg_location_last_fix_v1";
+const OPEN_INTERVAL_MS = 10 * 60 * 1000;   // while the app is open
+const MIN_GAP_MS = 5 * 60 * 1000;          // never push more often than this
 
-// ── Tuning knobs ────────────────────────────────────────────────────────────
-// 30 min cadence, but the OS may dilate this. distanceInterval ensures we
-// also report when the provider moves between two fixed intervals.
-const TIME_INTERVAL_MS = 30 * 60 * 1000;   // 30 minutes
-const DISTANCE_INTERVAL_M = 250;            // 250 metres
+let timer: ReturnType<typeof setInterval> | null = null;
+let appStateSub: { remove: () => void } | null = null;
 
-// ── Task definition (must run at module load) ───────────────────────────────
-// We can't import `api` here because the background JS engine has no React
-// context — we use plain `fetch` instead and read the token from AsyncStorage.
-//
-// Guard so we never re-define the task on Fast Refresh (RN web HMR).
-if (Platform.OS !== "web" && !TaskManager.isTaskDefined(TASK_NAME)) {
-  TaskManager.defineTask(TASK_NAME, async ({ data, error }: any) => {
-    if (error) {
-      // Permission revoked, GPS off, etc. The OS will keep calling us as
-      // long as the task is registered — nothing actionable here.
-      return;
+async function stopLegacyBackgroundTask() {
+  try {
+    if (await Location.hasStartedLocationUpdatesAsync(LEGACY_TASK_NAME).catch(() => false)) {
+      await Location.stopLocationUpdatesAsync(LEGACY_TASK_NAME);
     }
-    try {
-      const locs: Array<any> = (data && data.locations) || [];
-      if (!locs.length) return;
-      // Always send the freshest fix in the batch.
-      const fix = locs[locs.length - 1];
-      const coords = fix?.coords;
-      if (!coords?.latitude || !coords?.longitude) return;
+  } catch { /* nothing registered */ }
+}
 
-      // Persist locally so the UI can render "Last fix N min ago" even when
-      // the provider is fully offline / network call is failing.
-      try {
-        await AsyncStorage.setItem(LAST_FIX_KEY, JSON.stringify({
-          lat: coords.latitude,
-          lng: coords.longitude,
-          accuracy_m: coords.accuracy ?? null,
-          ts: new Date().toISOString(),
-        }));
-      } catch { /* non-fatal */ }
-
-      const token = await getAuthToken();
-      if (!token) return; // logged out — bail; we'll be unregistered soon
-
-      const base = process.env.EXPO_PUBLIC_BACKEND_URL;
-      if (!base) return;
-
-      // Soft-coalesce: don't hammer the server more than once per 5 min
-      // even if the OS delivers a burst of fixes.
-      try {
-        const lastPushRaw = await AsyncStorage.getItem(LAST_PUSH_KEY);
-        const last = lastPushRaw ? parseInt(lastPushRaw, 10) : 0;
-        if (last && Date.now() - last < 5 * 60 * 1000) return;
-      } catch { /* non-fatal */ }
-
-      const res = await fetch(`${base}/api/service/me/location`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          lat: coords.latitude,
-          lng: coords.longitude,
-          accuracy_m: coords.accuracy ?? null,
-          sharing: true,
-        }),
-      });
-      if (res.ok) {
-        try { await AsyncStorage.setItem(LAST_PUSH_KEY, String(Date.now())); } catch {}
-      }
-      // If !res.ok (401, 5xx, offline) — drop silently; next tick will retry.
-    } catch {
-      // Background tasks must never throw — swallow everything.
-    }
-  });
+async function pushIfDue() {
+  try {
+    const last = parseInt((await AsyncStorage.getItem(LAST_PUSH_KEY)) || "0", 10);
+    if (last && Date.now() - last < MIN_GAP_MS) return;
+  } catch { /* non-fatal */ }
+  await pushLocationNow();
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
 
 /**
- * Ask for foreground + background location permission and start the
- * 30-minute heartbeat. Safe to call multiple times — it's idempotent.
- * Returns the final permission state so callers can decide what to render.
+ * Ask for "while using the app" location (never "all the time") and keep the
+ * pin fresh while the app is open. Idempotent.
  */
 export async function startBackgroundProviderLocation(): Promise<{
   ok: boolean;
-  reason?: "web" | "permission_fg" | "permission_bg" | "services_off" | "platform";
+  reason?: "web" | "permission_fg" | "services_off" | "platform";
 }> {
   if (Platform.OS === "web") return { ok: false, reason: "web" };
-
   try {
-    // 1. Foreground permission first (required to even prompt for background).
-    const fg = await Location.requestForegroundPermissionsAsync();
+    await stopLegacyBackgroundTask();
+    const cur = await Location.getForegroundPermissionsAsync();
+    const fg = cur.status === "granted" || !cur.canAskAgain ? cur : await Location.requestForegroundPermissionsAsync();
     if (fg.status !== "granted") return { ok: false, reason: "permission_fg" };
-
-    // 2. Make sure location services are enabled.
-    const enabled = await Location.hasServicesEnabledAsync();
-    if (!enabled) return { ok: false, reason: "services_off" };
-
-    // 3. Background permission (Android 10+ / iOS Always).
-    const bg = await Location.requestBackgroundPermissionsAsync();
-    if (bg.status !== "granted") return { ok: false, reason: "permission_bg" };
-
-    // 4. Already running? bail without restarting.
-    const running = await Location.hasStartedLocationUpdatesAsync(TASK_NAME).catch(() => false);
-    if (running) return { ok: true };
-
-    await Location.startLocationUpdatesAsync(TASK_NAME, {
-      accuracy: Location.Accuracy.Balanced,
-      timeInterval: TIME_INTERVAL_MS,
-      distanceInterval: DISTANCE_INTERVAL_M,
-      pausesUpdatesAutomatically: false,
-      showsBackgroundLocationIndicator: false,
-      foregroundService: {
-        notificationTitle: "Slangcart is sharing your location",
-        notificationBody: "We update your pin every 30 minutes so nearby customers can find you.",
-        notificationColor: "#143D2E",
-      },
-      // iOS: defer up to ~30 min between deliveries to save battery.
-      activityType: Location.ActivityType.OtherNavigation,
-      deferredUpdatesInterval: TIME_INTERVAL_MS,
-      deferredUpdatesDistance: DISTANCE_INTERVAL_M,
-    });
+    if (!(await Location.hasServicesEnabledAsync())) return { ok: false, reason: "services_off" };
+    if (!timer) timer = setInterval(() => { if (AppState.currentState === "active") pushIfDue(); }, OPEN_INTERVAL_MS);
+    if (!appStateSub) {
+      appStateSub = AppState.addEventListener("change", (st: AppStateStatus) => { if (st === "active") pushIfDue(); });
+    }
     return { ok: true };
-  } catch (_e) {
+  } catch {
     return { ok: false, reason: "platform" };
   }
 }
 
-/**
- * Stop the heartbeat. Idempotent — safe to call on logout even if the
- * task was never started (e.g. customer accounts).
- */
+/** Stop refreshing (offline / logout). Idempotent. */
 export async function stopBackgroundProviderLocation(): Promise<void> {
   if (Platform.OS === "web") return;
-  try {
-    const running = await Location.hasStartedLocationUpdatesAsync(TASK_NAME).catch(() => false);
-    if (running) {
-      await Location.stopLocationUpdatesAsync(TASK_NAME);
-    }
-  } catch { /* non-fatal */ }
+  if (timer) { clearInterval(timer); timer = null; }
+  if (appStateSub) { appStateSub.remove(); appStateSub = null; }
+  await stopLegacyBackgroundTask();
 }
 
 /**
@@ -197,8 +96,7 @@ export async function getCachedLastFix(): Promise<{
 
 /**
  * Force one foreground fix immediately and push to server. Used as the
- * "kick" when the provider first toggles Available so customers don't have
- * to wait up to 30 min for the first heartbeat.
+ * "kick" when the provider first toggles Available.
  */
 export async function pushLocationNow(): Promise<boolean> {
   if (Platform.OS === "web") return false;
