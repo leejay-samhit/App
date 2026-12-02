@@ -30,7 +30,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { api, formatApiError } from "../../src/api";
+import { api, formatApiError, resolveImageUrl } from "../../src/api";
+import { safeServiceIcon } from "../../src/service-icon-library";
 import { colors, radii, spacing, formatINR } from "../../src/theme";
 import { ShopHome } from "../../src/shop-home";
 import { getCurrentCoords, formatDistance, formatActiveAgo } from "../../src/location";
@@ -346,9 +347,15 @@ export default function ShopScreen({ forcedMode }: { forcedMode?: Mode } = {}) {
                     ]}
                     onPress={() => setCategoryId(sel ? null : c.id)}
                     activeOpacity={0.7}
+                    testID={`svc-cat-${c.id}`}
                   >
-                    <View style={[styles.catIconWrap, { backgroundColor: c.color + "20" }]}>
-                      <Feather name={c.icon as any} size={22} color={c.color} />
+                    <View style={[styles.catIconWrap, { backgroundColor: (c as any).icon_background || c.color + "20", overflow: "hidden" }]}>
+                      {(c as any).icon_url ? (
+                        <Image source={{ uri: resolveImageUrl(`${(c as any).icon_url}?w=160`) }} style={{ width: "100%", height: "100%" }}
+                          resizeMode="cover" testID={`svc-cat-img-${c.id}`} />
+                      ) : (
+                        <Feather name={safeServiceIcon(c.icon) as any} size={22} color={(c as any).icon_color || c.color} />
+                      )}
                     </View>
                     <Text style={styles.catTileText} numberOfLines={2}>{c.name}</Text>
                     {c.provider_count > 0 ? (

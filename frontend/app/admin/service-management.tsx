@@ -27,16 +27,26 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { api, formatApiError } from "../../src/api";
+import * as ImagePicker from "expo-image-picker";
+import { api, formatApiError, resolveImageUrl } from "../../src/api";
+import { uploadForm } from "../../src/utils/upload";
+import { safeServiceIcon, searchServiceIcons } from "../../src/service-icon-library";
 import { colors, radii, spacing } from "../../src/theme";
-import { searchServiceIcons } from "../../src/service-icon-library";
 import { notify } from "../../src/notify";
+
+/** Stored ref (/api/img/…), data URL or raw base64 → something <Image> can show. */
+const visualUri = (v: string) =>
+  v.startsWith("/api/") || v.startsWith("http") ? resolveImageUrl(v) : v.startsWith("data:") ? v : `data:image/png;base64,${v}`;
+const safeIcon = safeServiceIcon;
 
 type Category = {
   id: string;
   name: string;
   slug: string;
   icon: string;
+  icon_type?: "builtin" | "uploaded" | "ai";
+  icon_url?: string | null;
+  banner_url?: string | null;
   color: string;
   sort_order: number;
   active: boolean;
@@ -163,8 +173,12 @@ export default function AdminServiceApplicationManagement() {
           <View style={styles.list}>
             {items.map((c) => (
               <View key={c.id} style={[styles.row, !c.active && { opacity: 0.55 }]}>
-                <View style={[styles.iconWrap, { backgroundColor: c.color + "20" }]}>
-                  <Feather name={c.icon as any} size={20} color={c.color} />
+                <View style={[styles.iconWrap, { backgroundColor: c.color + "20", overflow: "hidden" }]}>
+                  {c.icon_url ? (
+                    <Image source={{ uri: resolveImageUrl(`${c.icon_url}?w=160`) }} style={{ width: "100%", height: "100%" }} resizeMode="cover" testID={`cat-row-img-${c.id}`} />
+                  ) : (
+                    <Feather name={safeIcon(c.icon) as any} size={20} color={c.color} />
+                  )}
                 </View>
                 <View style={{ flex: 1 }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -241,6 +255,29 @@ function CategoryEditor({
   // "Apply as icon" / "Apply as banner" on a freshly-generated AI image.
   const [imageB64, setImageB64]   = useState<string | null>(category?.image_b64 || null);
   const [bannerB64, setBannerB64] = useState<string | null>(category?.banner_b64 || null);
+  // BUG-007 — only changed visuals are sent; the source decides icon_type.
+  const [imgDirty, setImgDirty] = useState(false);
+  const [bannerDirty, setBannerDirty] = useState(false);
+  const [iconSource, setIconSource] = useState<"uploaded" | "ai">("uploaded");
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
+  const setIconImage = (v: string, src: "uploaded" | "ai") => { setImageB64(v); setIconSource(src); setImgDirty(true); };
+  const setBannerImage = (v: string) => { setBannerB64(v); setBannerDirty(true); };
+  const pickAndUpload = async (target: "icon" | "banner") => {
+    try {
+      const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.9 });
+      if (r.canceled || !r.assets?.length) return;
+      const a = r.assets[0];
+      if (a.fileSize && a.fileSize > 5 * 1024 * 1024) return notify("Image too large", "Please choose an image under 5 MB.");
+      setUploadPct(0);
+      const res = await uploadForm<{ url: string }>("/admin/service-categories/upload", a.uri, {
+        name: a.fileName || "category.jpg", onProgress: setUploadPct,
+      });
+      if (target === "icon") setIconImage(res.url, "uploaded"); else setBannerImage(res.url);
+      notify("Uploaded", "Tap Save to use it for this category.");
+    } catch (e) {
+      notify("Upload failed", formatApiError(e));
+    } finally { setUploadPct(null); }
+  };
 
   // ── AI helpers (inline; June 2026 — replaces the standalone /admin/ai-tools page) ──
   const [aiOpen, setAiOpen] = useState(false);
@@ -292,13 +329,14 @@ function CategoryEditor({
     try {
       const body: any = {
         name: name.trim(),
-        icon: icon || "briefcase",
+        icon: safeIcon(icon),
         color: color || "#2563EB",
         sort_order: Number(sortOrder) || 0,
       };
-      // Include AI-generated images when set (admin tapped "Apply as icon/banner")
-      if (imageB64 !== null)  body.image_b64  = imageB64  || "";   // empty string = clear
-      if (bannerB64 !== null) body.banner_b64 = bannerB64 || "";
+      // Only changed visuals: stored ref (/api/img/…), AI data URL (stored by the
+      // server on Save) or "" to go back to the built-in icon.
+      if (imgDirty) { body.image_b64 = imageB64 || ""; if (imageB64) body.icon_source = iconSource; }
+      if (bannerDirty) body.banner_b64 = bannerB64 || "";
       if (isEdit && category) {
         await api.patch(`/admin/service-categories/${category.id}`, body);
       } else {
@@ -325,8 +363,9 @@ function CategoryEditor({
         setIconQuery("");
         setColor(category?.color || "#2563EB");
         setSortOrder(String(category?.sort_order ?? 999));
-        setImageB64(category?.image_b64 || null);
-        setBannerB64(category?.banner_b64 || null);
+        setImageB64(category?.icon_url || category?.image_b64 || null);
+        setBannerB64(category?.banner_url || category?.banner_b64 || null);
+        setImgDirty(false); setBannerDirty(false);
         // reset AI panel between openings
         setAiOpen(false);
         setAiPrompt("");
@@ -346,12 +385,12 @@ function CategoryEditor({
                 <View style={[styles.previewIconWrap, { backgroundColor: color + "20", overflow: "hidden" }]}>
                   {imageB64 ? (
                     <Image
-                      source={{ uri: imageB64.startsWith("data:") ? imageB64 : `data:image/png;base64,${imageB64}` }}
+                      source={{ uri: visualUri(imageB64) }}
                       style={{ width: "100%", height: "100%" }}
                       resizeMode="cover"
                     />
                   ) : (
-                    <Feather name={icon as any} size={28} color={color} />
+                    <Feather name={safeIcon(icon) as any} size={28} color={color} />
                   )}
                 </View>
                 <Text style={styles.previewName}>{name || "Category name"}</Text>
@@ -364,10 +403,10 @@ function CategoryEditor({
                     <View style={{ flex: 1, padding: 8, borderRadius: 10, backgroundColor: colors.surfaceMuted, borderWidth: 1, borderColor: colors.border, alignItems: "center" }}>
                       <Text style={{ fontSize: 10, fontWeight: "800", color: colors.textMuted, letterSpacing: 1 }}>ICON</Text>
                       <Image
-                        source={{ uri: imageB64.startsWith("data:") ? imageB64 : `data:image/png;base64,${imageB64}` }}
+                        source={{ uri: visualUri(imageB64) }}
                         style={{ width: 48, height: 48, borderRadius: 8, marginTop: 4 }}
                       />
-                      <TouchableOpacity onPress={() => setImageB64("")} style={{ marginTop: 6 }} testID="cat-clear-icon">
+                      <TouchableOpacity onPress={() => setIconImage("", "uploaded")} style={{ marginTop: 6 }} testID="cat-clear-icon">
                         <Text style={{ fontSize: 10, color: colors.error, fontWeight: "700" }}>Remove</Text>
                       </TouchableOpacity>
                     </View>
@@ -376,17 +415,33 @@ function CategoryEditor({
                     <View style={{ flex: 1, padding: 8, borderRadius: 10, backgroundColor: colors.surfaceMuted, borderWidth: 1, borderColor: colors.border, alignItems: "center" }}>
                       <Text style={{ fontSize: 10, fontWeight: "800", color: colors.textMuted, letterSpacing: 1 }}>BANNER</Text>
                       <Image
-                        source={{ uri: bannerB64.startsWith("data:") ? bannerB64 : `data:image/png;base64,${bannerB64}` }}
+                        source={{ uri: visualUri(bannerB64) }}
                         style={{ width: 84, height: 30, borderRadius: 6, marginTop: 4 }}
                         resizeMode="cover"
                       />
-                      <TouchableOpacity onPress={() => setBannerB64("")} style={{ marginTop: 6 }} testID="cat-clear-banner">
+                      <TouchableOpacity onPress={() => setBannerImage("")} style={{ marginTop: 6 }} testID="cat-clear-banner">
                         <Text style={{ fontSize: 10, color: colors.error, fontWeight: "700" }}>Remove</Text>
                       </TouchableOpacity>
                     </View>
                   ) : null}
                 </View>
               ) : null}
+
+              <View style={{ flexDirection: "row", gap: 8, marginBottom: 8 }}>
+                <TouchableOpacity onPress={() => pickAndUpload("icon")} disabled={uploadPct !== null} style={styles.uploadBtn} testID="cat-upload-icon">
+                  <Feather name="upload" size={14} color={colors.primary} />
+                  <Text style={styles.uploadText}>Upload icon image</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => pickAndUpload("banner")} disabled={uploadPct !== null} style={styles.uploadBtn} testID="cat-upload-banner">
+                  <Feather name="upload" size={14} color={colors.primary} />
+                  <Text style={styles.uploadText}>Upload banner</Text>
+                </TouchableOpacity>
+              </View>
+              {uploadPct !== null ? (
+                <Text style={styles.uploadHint} testID="cat-upload-progress">Uploading… {uploadPct}%</Text>
+              ) : (
+                <Text style={styles.uploadHint}>PNG, JPG, JPEG or WEBP · up to 5 MB. Remove the image to go back to the built-in icon.</Text>
+              )}
 
               <Text style={styles.label}>Name</Text>
               <TextInput
@@ -396,6 +451,7 @@ function CategoryEditor({
                 placeholder="e.g. Plumber"
                 placeholderTextColor={colors.textMuted}
                 maxLength={40}
+                testID="cat-name-input"
               />
 
               {/* June 2026 — inline AI helper (replaces the standalone
@@ -536,9 +592,8 @@ function CategoryEditor({
                           <View style={{ flexDirection: "row", gap: 8, marginTop: 10, width: "100%" }}>
                             <TouchableOpacity
                               onPress={() => {
-                                const raw = aiImgB64.includes(",") ? aiImgB64.split(",")[1] : aiImgB64;
-                                setImageB64(raw);
-                                notify("Applied", "Image set as the category icon. Tap 'Save' to persist.");
+                                setIconImage(aiImgB64, "ai");
+                                notify("Accepted", "Tap Save — the image is stored permanently and shown to customers only after Save succeeds.");
                               }}
                               style={{ flex: 1, paddingVertical: 10, borderRadius: 10, backgroundColor: "#10B981", flexDirection: "row", alignItems: "center", justifyContent: "center" }}
                               testID="cat-ai-apply-icon"
@@ -548,9 +603,8 @@ function CategoryEditor({
                             </TouchableOpacity>
                             <TouchableOpacity
                               onPress={() => {
-                                const raw = aiImgB64.includes(",") ? aiImgB64.split(",")[1] : aiImgB64;
-                                setBannerB64(raw);
-                                notify("Applied", "Image set as the category banner. Tap 'Save' to persist.");
+                                setBannerImage(aiImgB64);
+                                notify("Accepted", "Tap Save — the banner is stored permanently only after Save succeeds.");
                               }}
                               style={{ flex: 1, paddingVertical: 10, borderRadius: 10, backgroundColor: "#8B5CF6", flexDirection: "row", alignItems: "center", justifyContent: "center" }}
                               testID="cat-ai-apply-banner"
@@ -560,7 +614,7 @@ function CategoryEditor({
                             </TouchableOpacity>
                           </View>
                           <Text style={{ fontSize: 10, color: colors.textMuted, marginTop: 6, textAlign: "center" }}>
-                            Pick one — "Apply as icon" sets the small image, "Apply as banner" sets the wide hero image.
+                            Pick one — &quot;Apply as icon&quot; sets the small image, &quot;Apply as banner&quot; sets the wide hero image.
                           </Text>
                         </View>
                       ) : null}
@@ -645,10 +699,10 @@ function CategoryEditor({
               />
 
               <View style={{ flexDirection: "row", gap: 10, marginTop: 18 }}>
-                <TouchableOpacity onPress={onClose} style={styles.cancelBtn}>
+                <TouchableOpacity onPress={onClose} style={styles.cancelBtn} testID="cat-cancel">
                   <Text style={styles.cancelText}>Cancel</Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={save} disabled={saving} style={[styles.saveBtn, saving && { opacity: 0.6 }]}>
+                <TouchableOpacity onPress={save} disabled={saving} style={[styles.saveBtn, saving && { opacity: 0.6 }]} testID="cat-save">
                   {saving ? <ActivityIndicator color={colors.primaryFg} /> : <Text style={styles.saveText}>{isEdit ? "Save changes" : "Create"}</Text>}
                 </TouchableOpacity>
               </View>
@@ -661,6 +715,10 @@ function CategoryEditor({
 }
 
 const styles = StyleSheet.create({
+  uploadBtn: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1.5, borderColor: colors.primary, flexDirection: "row",
+    alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: colors.surface },
+  uploadText: { fontSize: 12.5, fontWeight: "800", color: colors.primary },
+  uploadHint: { fontSize: 11.5, color: colors.textMuted, marginBottom: 10 },
   safe: { flex: 1, backgroundColor: colors.background },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   container: { padding: spacing.lg, paddingBottom: 60 },

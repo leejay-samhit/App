@@ -8250,6 +8250,11 @@ async def admin_list_changes(_: Dict[str, Any] = Depends(require_admin_not_finan
 
 @app.on_event("startup")
 async def on_startup():
+    try:  # BUG-007 — legacy base64 category visuals → persistent storage refs
+        from routes.service_admin import migrate_category_images
+        await migrate_category_images()
+    except Exception as _ci_err:
+        logger.warning(f"category image migration skipped: {_ci_err}")
     try:  # Dec 2026 — old factory green → Slangcart Green + White (only untouched palettes)
         from core.festival_themes import migrate_factory_palette
         await migrate_factory_palette()
@@ -10819,7 +10824,7 @@ async def list_service_categories():
     sort_order — NO AUTH REQUIRED so anonymous browsers see categories on
     the landing/discovery page."""
     cats = await db.service_categories.find(
-        {"active": True}, {"_id": 0},
+        {"active": True}, {"_id": 0, "image_b64": 0, "banner_b64": 0},   # visuals are URLs now (BUG-007)
     ).sort([("sort_order", 1), ("name", 1)]).to_list(200)
     # Augment each with live provider count
     for c in cats:

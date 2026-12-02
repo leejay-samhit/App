@@ -18,7 +18,10 @@ import uuid
 from datetime import timedelta
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+import base64
+import binascii
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from core.db import db
 from core.security import require_admin, require_admin_role
@@ -28,13 +31,112 @@ from models import ServiceCategoryCreate, ServiceCategoryUpdate
 
 router = APIRouter()
 
+# ── BUG-007 (Dec 2026) — category visuals live in persistent image storage ──
+# Uploaded and AI-accepted images are content-validated (Pillow decode, not the
+# filename or client MIME), stored once per identical content (sha1 key in the
+# shared image store → automatic de-duplication) and referenced by URL. The
+# category doc keeps icon_type / icon_url / icon_storage_key; base64 blobs are
+# no longer written into category records.
+_CAT_MIMES = {"image/png", "image/jpeg", "image/webp"}
+_CAT_MAX_BYTES = 5 * 1024 * 1024
+_ICON_NAME = re.compile(r"^[a-z0-9-]{1,40}$")
+
+
+async def _store_category_image(raw: bytes) -> Dict[str, str]:
+    from core import image_library, image_store
+    meta, err = image_library.validate(raw, max_bytes=_CAT_MAX_BYTES)
+    if not meta:
+        raise HTTPException(status_code=400, detail=f"Image rejected: {err}")
+    if meta["mime"] not in _CAT_MIMES:
+        raise HTTPException(status_code=400, detail="Only PNG, JPG/JPEG or WEBP images are allowed")
+    ref = await image_store.store_bytes(raw, meta["mime"])
+    return {"url": ref, "storage_key": ref.rsplit("/", 1)[-1]}
+
+
+async def _resolve_visual(value: Optional[str]) -> Optional[Dict[str, str]]:
+    """'' → clear · '/api/img/<key>' → keep (must exist) · data URL / base64 → store."""
+    v = (value or "").strip()
+    if not v:
+        return None
+    if v.startswith("/api/img/"):
+        key = v.split("?", 1)[0].rsplit("/", 1)[-1]
+        from core import image_store
+        if not await db[image_store.FILES].find_one({"_id": key}, {"_id": 1}):
+            raise HTTPException(status_code=400, detail="That image is no longer in storage — upload it again")
+        return {"url": f"/api/img/{key}", "storage_key": key}
+    if v.startswith("data:"):
+        v = v.split(",", 1)[-1]
+    try:
+        raw = base64.b64decode(v, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="Image data is not valid")
+    return await _store_category_image(raw)
+
+
+async def _apply_visuals(update: Dict[str, Any], icon_source: Optional[str] = None) -> None:
+    """Turn image_b64 / banner_b64 (data URL, stored ref or '') into stored refs, in place."""
+    if "icon" in update and update["icon"] is not None and not _ICON_NAME.match(str(update["icon"])):
+        raise HTTPException(status_code=400, detail="Unknown icon")
+    if "image_b64" in update:
+        r = await _resolve_visual(update.pop("image_b64"))
+        update.update({"icon_url": r["url"] if r else None, "icon_storage_key": r["storage_key"] if r else None,
+                       "icon_type": (icon_source or "uploaded") if r else "builtin", "image_b64": None})
+    if "banner_b64" in update:
+        r = await _resolve_visual(update.pop("banner_b64"))
+        update.update({"banner_url": r["url"] if r else None, "banner_storage_key": r["storage_key"] if r else None,
+                       "banner_b64": None})
+    for k in ("icon_color", "icon_background", "background"):
+        if update.get(k) and not re.match(r"^#[0-9A-Fa-f]{6}$", str(update[k])):
+            raise HTTPException(status_code=400, detail=f"{k} must be a colour like #145C43")
+
+
+_PUBLIC_HIDE = {"_id": 0, "image_b64": 0, "banner_b64": 0}
+
+
+async def migrate_category_images() -> int:
+    """Startup, idempotent, non-destructive: legacy base64 visuals → stored refs.
+    The old base64 field is left in place as a backup (never sent to clients)."""
+    n = 0
+    async for c in db.service_categories.find(
+            {"$or": [{"image_b64": {"$nin": [None, ""]}, "icon_url": {"$in": [None, ""]}},
+                     {"banner_b64": {"$nin": [None, ""]}, "banner_url": {"$in": [None, ""]}}]}):
+        upd: Dict[str, Any] = {}
+        try:
+            if c.get("image_b64") and not c.get("icon_url"):
+                r = await _resolve_visual(c["image_b64"])
+                if r:
+                    upd.update({"icon_url": r["url"], "icon_storage_key": r["storage_key"], "icon_type": "uploaded"})
+            if c.get("banner_b64") and not c.get("banner_url"):
+                r = await _resolve_visual(c["banner_b64"])
+                if r:
+                    upd.update({"banner_url": r["url"], "banner_storage_key": r["storage_key"]})
+        except HTTPException:
+            continue
+        if upd:
+            await db.service_categories.update_one({"id": c["id"]}, {"$set": upd})
+            n += 1
+    return n
+
+
+@router.post("/admin/service-categories/upload")
+async def admin_upload_category_image(
+    file: UploadFile = File(...),
+    _: Dict[str, Any] = Depends(require_admin_role("super_admin", "manager")),
+):
+    """Device upload (PNG/JPG/JPEG/WEBP, ≤5 MB). Returns the stored ref; the
+    category only changes when the admin presses Save."""
+    raw = await file.read(_CAT_MAX_BYTES + 1)
+    if len(raw) > _CAT_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Image is larger than 5 MB")
+    return {"ok": True, **(await _store_category_image(raw))}
+
 
 # ============================================================
 # Service Categories — Admin CRUD
 # ============================================================
 @router.get("/admin/service-categories")
 async def admin_list_service_categories(_: Dict[str, Any] = Depends(require_admin)):
-    cats = await db.service_categories.find({}, {"_id": 0}).sort(
+    cats = await db.service_categories.find({}, _PUBLIC_HIDE).sort(
         [("sort_order", 1), ("name", 1)]
     ).to_list(200)
     for c in cats:
@@ -42,6 +144,7 @@ async def admin_list_service_categories(_: Dict[str, Any] = Depends(require_admi
             "is_service_provider": True,
             "$or": [{"category_id": c["id"]}, {"service_category": c["name"]}],
         })
+        c.setdefault("icon_type", "uploaded" if c.get("icon_url") else "builtin")
     return {"categories": cats}
 
 
@@ -56,7 +159,18 @@ async def admin_create_service_category(
     dup = await db.service_categories.find_one({"$or": [{"name": name}, {"slug": slug}]})
     if dup:
         raise HTTPException(status_code=400, detail=f"Category '{dup.get('name')}' already exists")
+    if payload.icon and not _ICON_NAME.match(payload.icon):
+        raise HTTPException(status_code=400, detail="Unknown icon")
     cid = str(uuid.uuid4())
+    visuals: Dict[str, Any] = {}
+    if payload.image_b64:
+        visuals["image_b64"] = payload.image_b64
+    if payload.banner_b64:
+        visuals["banner_b64"] = payload.banner_b64
+    for k in ("icon_color", "icon_background", "background"):
+        if getattr(payload, k, None):
+            visuals[k] = getattr(payload, k)
+    await _apply_visuals(visuals, getattr(payload, "icon_source", None))
     doc = {
         "id": cid,
         "name": name,
@@ -65,10 +179,11 @@ async def admin_create_service_category(
         "color": payload.color or "#2563EB",
         "sort_order": int(payload.sort_order or 0),
         "active": True if payload.active is None else bool(payload.active),
-        "image_b64": payload.image_b64 or None,
-        "banner_b64": payload.banner_b64 or None,
+        "icon_type": "builtin", "icon_url": None, "icon_storage_key": None,
         "description": (payload.description or "").strip()[:500] if payload.description else None,
         "created_at": now_utc().isoformat(),
+        "updated_at": now_utc().isoformat(),
+        **visuals,
     }
     await db.service_categories.insert_one(doc)
     await _audit_log(admin, "service_category.create", "service_category", cid, {"name": name})
@@ -86,15 +201,19 @@ async def admin_update_service_category(
     if not existing:
         raise HTTPException(status_code=404, detail="Category not found")
     update = {k: v for k, v in payload.dict().items() if v is not None}
+    src = update.pop("icon_source", None)
+    await _apply_visuals(update, src)
     if "name" in update:
         update["name"] = update["name"].strip()
     if "slug" in update:
         update["slug"] = re.sub(r"[^a-z0-9]+", "-", update["slug"].lower()).strip("-")[:40]
     if not update:
         raise HTTPException(status_code=400, detail="No fields provided")
+    update["updated_at"] = now_utc().isoformat()
     await db.service_categories.update_one({"id": cat_id}, {"$set": update})
-    await _audit_log(admin, "service_category.update", "service_category", cat_id, update)
-    fresh = await db.service_categories.find_one({"id": cat_id}, {"_id": 0})
+    await _audit_log(admin, "service_category.update", "service_category", cat_id,
+                     {k: v for k, v in update.items() if not str(k).endswith("_b64")})
+    fresh = await db.service_categories.find_one({"id": cat_id}, _PUBLIC_HIDE)
     return {"ok": True, "category": fresh}
 
 
@@ -107,7 +226,11 @@ async def admin_delete_service_category(
     if not existing:
         raise HTTPException(status_code=404, detail="Category not found")
     # Check if any provider is currently linked
-    in_use = await db.users.count_documents({"is_service_provider": True, "category_id": cat_id})
+    in_use = await db.users.count_documents({"$or": [
+        {"is_service_provider": True, "category_id": cat_id},
+        {"service_status": "pending", "category_id": cat_id},          # pending applications too
+        {"is_service_provider": True, "service_category": existing.get("name")},
+    ]})
     if in_use > 0:
         # Soft-delete instead of hard-delete to avoid orphaning providers
         await db.service_categories.update_one({"id": cat_id}, {"$set": {"active": False}})

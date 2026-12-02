@@ -730,6 +730,11 @@ class ServiceCategoryCreate(BaseModel):
     image_b64: Optional[str] = None        # category card image (small, ~256x256)
     banner_b64: Optional[str] = None       # category banner image (1200x400)
     description: Optional[str] = Field(default=None, max_length=500)
+    # BUG-007 (Dec 2026)
+    icon_source: Optional[str] = Field(default=None, pattern=r"^(uploaded|ai)$")
+    icon_color: Optional[str] = Field(default=None, max_length=9)
+    icon_background: Optional[str] = Field(default=None, max_length=9)
+    background: Optional[str] = Field(default=None, max_length=9)
 
 
 class ServiceCategoryUpdate(BaseModel):
@@ -742,6 +747,11 @@ class ServiceCategoryUpdate(BaseModel):
     image_b64: Optional[str] = None
     banner_b64: Optional[str] = None
     description: Optional[str] = Field(default=None, max_length=500)
+    # BUG-007 (Dec 2026)
+    icon_source: Optional[str] = Field(default=None, pattern=r"^(uploaded|ai)$")
+    icon_color: Optional[str] = Field(default=None, max_length=9)
+    icon_background: Optional[str] = Field(default=None, max_length=9)
+    background: Optional[str] = Field(default=None, max_length=9)
 
 
 class ProviderLocationUpdate(BaseModel):

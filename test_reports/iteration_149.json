@@ -1,0 +1,45 @@
+{
+  "summary": "BUG-007 service categories frontend checked end to end on web preview (390x844) against the public URL. No functional bugs found. Admin (super_admin): the list showed 13 categories with icons; Add sheet with icon search ('tool' gave 3 results), select and Create worked; reopening kept the selected icon. cat-upload-icon and cat-upload-banner are present with the hint 'PNG, JPG, JPEG or WEBP · up to 5 MB'. AI helper: Image tab -> Generate (~10 s) -> preview -> Apply as icon -> Save sent PATCH 200. The server stored it as /api/img/<sha1>.jpg (icon_type=ai), cat-row-img-<id> rendered and survived a reload, and reopening showed the image with Remove. Remove + Save sent image_b64:'' and the category went back to the built-in icon (icon_type=builtin). A device upload through the web file chooser on cat-upload-banner worked (POST upload 200 -> 'Uploaded' popup -> Save stored banner_url). Uploading via the API was de-duplicated (same sha1 URL twice); the editor and list showed the uploaded image, and a later unrelated edit (sort order) did not resend or drop the image. Customer (testbuyer): the /services tiles showed svc-cat-img-<id> for the test category (naturalWidth 1024) and built-in icons for the other 13, also after reload; /services/apply showed the same visuals. The public /api/services/categories has icon_url and no image_b64. The TEST category was deleted by id and the count is back to 13. No console errors from the feature.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PATCH /api/admin/service-categories/{id} (AI image)", "issue": "The AI image is stored at full size (1024px JPEG, ~406 KB) and served as the icon on 44-48px customer tiles. No thumbnail or resize, which is heavy on mobile data when many categories have images."},
+      {"endpoint": "DELETE /api/admin/service-categories/{id}", "issue": "Deleting a category leaves its /api/img files in the store as orphans. This may be acceptable because the store is de-duplicated and shared."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Customer /services (testbuyer)", "issue": "A non-admin calls GET /api/admin/settings and gets 403, which logs a console error. Pre-existing, not caused by BUG-007. Source: src/onboardingTerms.ts:129. Use a public settings endpoint.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "admin/service-management editor", "issues": ["After 'Apply as icon' an 'Accepted' popup (popup-backdrop) covers the sheet and must be dismissed before Save. This is the intended UX, but it adds an extra tap.", "AI Description/Image tab buttons have no testIDs."]}
+    ],
+    "react_native_issues": [
+      {"component": "expo-image-picker MediaTypeOptions", "issue": "ImagePicker.MediaTypeOptions.Images is deprecated in expo-image-picker 17 (SDK 54); use mediaTypes: ['images']. Reference: /app/frontend/app/admin/service-management.tsx:267"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/helpers_bug007_login.py", "/app/backend/tests/helpers_bug007_api.py", "/app/backend/tests/iso_iter157_service_categories.py"],
+  "action_items": [
+    "Replace ImagePicker.MediaTypeOptions.Images with mediaTypes: ['images'] (service-management.tsx:267).",
+    "Optional: store a resized thumbnail (e.g. 256px) for category icons so customer tiles don't download ~400 KB AI images.",
+    "Optional: add testIDs to the AI Description/Image tab buttons.",
+    "Optional (pre-existing): stop calling /api/admin/settings as a non-admin in src/onboardingTerms.ts."
+  ],
+  "critical_code_review_comments": [
+    "The CategoryEditor onShow reset does not reset iconSource. It is harmless because every setIconImage call sets the source explicitly.",
+    "On web, onShow fires after the open animation, so values typed in the first few hundred ms are wiped. A human won't hit this; automation needs a ~1 s wait after opening the sheet.",
+    "Client does not pre-check MIME type (only size). The server correctly rejects gif and fake files (covered by the backend iso test)."
+  ],
+  "updated_files": [
+    "/app/frontend/app/admin/service-management.tsx (testIDs cat-name-input, cat-save, cat-cancel)",
+    "/app/frontend/app/(tabs)/shop.tsx (testID svc-cat-<id> on category tile)",
+    "/app/frontend/app/services/apply.tsx (testID apply-cat-img-<id>)"
+  ],
+  "success_rate": {"backend": "N/A (frontend-only request; API checks used during flows all 200)", "frontend": "100%"},
+  "seed_data_creation": "Created category 'TEST BUG007 1070' (id fba189c2-87ad-46e1-9f56-069b0ffa51a6) and deleted it by id; verified the count is back to 13. A few test images remain in the de-duplicated image store.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin login: python3 /app/backend/tests/helpers_bug007_login.py writes the token to /tmp/bug007_auth.json (secrets are never printed). Inject it as localStorage auth_token / auth_refresh_token. Wait ~1.5 s after opening the editor sheet before filling. Dismiss the 'Got it' popup (popup-backdrop) after Apply/Upload before tapping cat-save. The public category API is /api/services/categories. The web file chooser works for cat-upload-icon/banner via page.expect_file_chooser.",
+  "rca_of_issue": ""
+}

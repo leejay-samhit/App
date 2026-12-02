@@ -167,3 +167,9 @@ export function searchServiceIcons(query: string): ServiceIconGroup[] {
     ),
   })).filter((g) => g.icons.length > 0);
 }
+
+/** BUG-007 — every saved icon name resolves to a real icon; unknown → briefcase. */
+const KNOWN_SERVICE_ICONS = new Set<string>(SERVICE_ICONS.map((i) => i.name as string));
+export function safeServiceIcon(name?: string | null): ServiceIcon["name"] {
+  return (name && KNOWN_SERVICE_ICONS.has(name) ? name : "briefcase") as ServiceIcon["name"];
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  Image,
   View,
   Text,
   StyleSheet,
@@ -13,7 +14,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { api, formatApiError } from "../../src/api";
+import { api, formatApiError, resolveImageUrl } from "../../src/api";
+import { safeServiceIcon } from "../../src/service-icon-library";
 import { colors, radii, spacing } from "../../src/theme";
 import { TermsAcceptancePanel } from "../../src/TermsAcceptancePanel";
 import {
@@ -358,8 +360,12 @@ export default function ServiceApply() {
                     locked ? { opacity: 0.55 } : null,
                   ]}
                 >
-                  <View style={[styles.catIconWrap, { backgroundColor: c.color + "20" }]}>
-                    <Feather name={c.icon as any} size={20} color={c.color} />
+                  <View style={[styles.catIconWrap, { backgroundColor: (c as any).icon_background || c.color + "20", overflow: "hidden" }]}>
+                    {(c as any).icon_url ? (
+                      <Image source={{ uri: resolveImageUrl(`${(c as any).icon_url}?w=160`) }} style={{ width: "100%", height: "100%" }} resizeMode="cover" testID={`apply-cat-img-${c.id}`} />
+                    ) : (
+                      <Feather name={safeServiceIcon(c.icon) as any} size={20} color={(c as any).icon_color || c.color} />
+                    )}
                   </View>
                   <Text style={styles.catTileText} numberOfLines={2}>{c.name}</Text>
                 </TouchableOpacity>
