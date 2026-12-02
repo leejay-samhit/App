@@ -1371,7 +1371,7 @@ async def admin_backup_restore(_: Dict[str, Any] = Depends(require_admin_role("s
 
 
 async def _restore_page(collection: str, docs: List[Any], mode: str, first_chunk: bool,
-                        admin: Dict[str, Any]) -> Dict[str, Any]:
+                        admin: Dict[str, Any], wipe_filter: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Replay one page of one collection (a data replay — no commission,
     payout or notification logic runs; money is restored exactly as filed)."""
     if not collection or collection in NEVER_EXPORT:
@@ -1392,7 +1392,7 @@ async def _restore_page(collection: str, docs: List[Any], mode: str, first_chunk
 
     wiped = 0
     if mode == "wipe" and first_chunk:
-        res = await db[collection].delete_many({})
+        res = await db[collection].delete_many(wipe_filter or {})
         wiped = res.deleted_count
 
     # Jun 2026 — revive what the export encoded: real ObjectIds and real image
@@ -1783,6 +1783,13 @@ async def restore_file_check(
     rows = await db.backup_restore_chunks.find({"upload_id": upload_id}, {"_id": 0, "seq": 1, "len": 1}).sort("seq", 1).to_list(None)
     if [r["seq"] for r in rows] != list(range(len(rows))) or sum(r["len"] for r in rows) != job["size"]:
         raise HTTPException(status_code=400, detail="The upload is incomplete — some pieces are missing. Try again.")
+    # WEB-V2-003 — "Keep today's categories & legal pages" (default ON): those
+    # collections are not touched by the restore, and in Wipe mode the photo
+    # files they use are not wiped either.
+    keep_current = payload.get("keep_current", True) is not False
+    from core.reset_engine import CATEGORY_LEGAL_KEEP, category_image_keys
+    keep_colls = set(CATEGORY_LEGAL_KEEP) if keep_current else set()
+    keep_keys = await category_image_keys() if keep_current else []
     password = str(payload.get("password") or "")
     locked = await _assemble(upload_id)
     try:
@@ -1845,6 +1852,13 @@ async def restore_file_apply(
     account = (job.get("preview") or {}).get("scope") in ("account", "photos")
     if account:
         mode = "merge"              # never wipe whole tables from one account's / one photo part's file
+    # WEB-V2-003 — "Keep today's categories & legal pages" (default ON): those
+    # collections are not touched by the restore, and in Wipe mode the photo
+    # files they use are not wiped either.
+    keep_current = payload.get("keep_current", True) is not False
+    from core.reset_engine import CATEGORY_LEGAL_KEEP, category_image_keys
+    keep_colls = set(CATEGORY_LEGAL_KEEP) if keep_current else set()
+    keep_keys = await category_image_keys() if keep_current else []
     password = str(payload.get("password") or "")
     locked = await _assemble(upload_id)
     try:
@@ -1853,10 +1867,18 @@ async def restore_file_apply(
         _rm(locked)
         raise HTTPException(status_code=401 if isinstance(e, WrongPassword) else 422, detail=str(e))
     await db.backup_restore_jobs.update_one({"id": upload_id, "status": "checked"}, {"$set": {
-        "status": "applying", "mode": mode, "applied_by": admin["id"], "started_at": now_utc().isoformat(),
+        "status": "applying", "mode": mode, "keep_current": keep_current, "applied_by": admin["id"], "started_at": now_utc().isoformat(),
         "progress_at": now_utc().isoformat(),
         "progress": {"collections_done": 0, "docs": 0}}})
-    await _backup_audit("restore.started", admin, upload_id, {"mode": mode, "scope": "account" if account else "app"})
+    await _backup_audit("restore.started", admin, upload_id, {"mode": mode, "scope": "account" if account else "app",
+                                                               "keep_current": keep_current})
+
+    def _wipe_filter(coll: str) -> Optional[Dict[str, Any]]:
+        if keep_keys and coll == "product_image_files":
+            return {"_id": {"$nin": keep_keys}}
+        if keep_keys and coll == "image_library":
+            return {"key": {"$nin": keep_keys}}
+        return None
 
     async def _run() -> None:
         plain = None
@@ -1873,15 +1895,21 @@ async def restore_file_apply(
                 name, rows, first, last = nxt
                 if first:
                     summary[name] = 0
+                if name in keep_colls:          # today's version kept on purpose
+                    summary[name] = "kept current"
+                    del rows
+                    if last:
+                        done += 1
+                    continue
                 if name not in failed:
                     try:
                         if first and last and not rows:
                             if mode == "wipe":
-                                await _restore_page(name, [], "wipe", True, admin)
+                                await _restore_page(name, [], "wipe", True, admin, _wipe_filter(name))
                         else:
                             step = 25 if name in _HEAVY_RESTORE else 200
                             for i in range(0, len(rows), step):
-                                r = await _restore_page(name, rows[i:i + step], mode, first and i == 0, admin)
+                                r = await _restore_page(name, rows[i:i + step], mode, first and i == 0, admin, _wipe_filter(name))
                                 summary[name] += (r.get("inserted") or 0) + (r.get("upserted") or 0) + (r.get("replayed") or 0)
                             docs_total += len(rows)
                     except Exception as e:

@@ -21,7 +21,7 @@ from typing import Any, Dict, Optional
 import base64
 import binascii
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 
 from core.db import db
 from core.security import require_admin, require_admin_role
@@ -87,7 +87,8 @@ async def _apply_visuals(update: Dict[str, Any], icon_source: Optional[str] = No
                        "banner_b64": None})
     for k in ("icon_color", "icon_background", "background"):
         if update.get(k) and not re.match(r"^#[0-9A-Fa-f]{6}$", str(update[k])):
-            raise HTTPException(status_code=400, detail=f"{k} must be a colour like #145C43")
+            label = {"icon_color": "Icon colour", "icon_background": "Icon background", "background": "Card background"}[k]
+            raise HTTPException(status_code=400, detail=f"{label} must be a colour like #145C43")
 
 
 _PUBLIC_HIDE = {"_id": 0, "image_b64": 0, "banner_b64": 0}
@@ -209,12 +210,67 @@ async def admin_update_service_category(
         update["slug"] = re.sub(r"[^a-z0-9]+", "-", update["slug"].lower()).strip("-")[:40]
     if not update:
         raise HTTPException(status_code=400, detail="No fields provided")
+    if update.get("active") is False and existing.get("active", True):
+        await _block_if_providers(existing)       # reassign first (Feature 4)
     update["updated_at"] = now_utc().isoformat()
     await db.service_categories.update_one({"id": cat_id}, {"$set": update})
     await _audit_log(admin, "service_category.update", "service_category", cat_id,
                      {k: v for k, v in update.items() if not str(k).endswith("_b64")})
     fresh = await db.service_categories.find_one({"id": cat_id}, _PUBLIC_HIDE)
     return {"ok": True, "category": fresh}
+
+
+def _active_provider_q(cat: Dict[str, Any]) -> Dict[str, Any]:
+    return {"is_service_provider": True, "$or": [{"category_id": cat["id"]}, {"service_category": cat.get("name")}]}
+
+
+async def _block_if_providers(cat: Dict[str, Any]) -> None:
+    n = await db.users.count_documents(_active_provider_q(cat))
+    if n:
+        raise HTTPException(status_code=409, detail={
+            "code": "providers_assigned", "providers": n,
+            "message": f"{n} active provider{'s' if n != 1 else ''} still use this category. Move them to another category first."})
+
+
+@router.get("/admin/service-categories/{cat_id}/providers")
+async def admin_category_providers(cat_id: str, _: Dict[str, Any] = Depends(require_admin)):
+    """Providers currently assigned to this category (for reassignment)."""
+    cat = await db.service_categories.find_one({"id": cat_id}, {"_id": 0, "id": 1, "name": 1})
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+    rows = await db.users.find(_active_provider_q(cat), {"_id": 0, "id": 1, "name": 1, "service_status": 1,
+                                                         "service_subcategories": 1}).sort("name", 1).to_list(500)
+    return {"providers": rows, "count": len(rows)}
+
+
+@router.post("/admin/service-categories/{cat_id}/reassign")
+async def admin_reassign_category_providers(
+    cat_id: str,
+    payload: Dict[str, Any] = Body(...),
+    admin: Dict[str, Any] = Depends(require_admin_role("super_admin", "manager")),
+):
+    """Move every active provider of this category to another ACTIVE category.
+    Only the category link changes (category_id + service_category name) —
+    profiles, IDs, ratings, radius and history stay as they are. Optionally
+    switches the old category off in the same request."""
+    src = await db.service_categories.find_one({"id": cat_id}, {"_id": 0})
+    dst = await db.service_categories.find_one({"id": str(payload.get("to_category_id") or "")}, {"_id": 0})
+    if not src or not dst:
+        raise HTTPException(status_code=404, detail="Category not found")
+    if dst["id"] == src["id"]:
+        raise HTTPException(status_code=400, detail="Choose a different category")
+    if not dst.get("active", True):
+        raise HTTPException(status_code=400, detail="Move providers to an active category")
+    res = await db.users.update_many(_active_provider_q(src), {"$set": {
+        "category_id": dst["id"], "service_category": dst["name"],
+        "category_reassigned_from": src["id"], "category_reassigned_at": now_utc().isoformat()}})
+    left = await db.users.count_documents(_active_provider_q(src))
+    if payload.get("deactivate_old") and not left:
+        await db.service_categories.update_one({"id": src["id"]}, {"$set": {"active": False, "updated_at": now_utc().isoformat()}})
+    await _audit_log(admin, "service_category.reassign", "service_category", src["id"],
+                     {"to": dst["id"], "moved": res.modified_count, "deactivated": bool(payload.get("deactivate_old") and not left)})
+    return {"ok": True, "moved": res.modified_count, "remaining": left,
+            "deactivated": bool(payload.get("deactivate_old") and not left)}
 
 
 @router.delete("/admin/service-categories/{cat_id}")
@@ -225,7 +281,8 @@ async def admin_delete_service_category(
     existing = await db.service_categories.find_one({"id": cat_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Category not found")
-    # Check if any provider is currently linked
+    await _block_if_providers(existing)
+    # Pending applications only → switch off instead of deleting
     in_use = await db.users.count_documents({"$or": [
         {"is_service_provider": True, "category_id": cat_id},
         {"service_status": "pending", "category_id": cat_id},          # pending applications too

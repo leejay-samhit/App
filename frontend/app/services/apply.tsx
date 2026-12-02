@@ -356,6 +356,7 @@ export default function ServiceApply() {
                   }}
                   style={[
                     styles.catTile,
+                    (c as any).background ? { backgroundColor: (c as any).background } : null,
                     sel ? { borderColor: c.color, backgroundColor: c.color + "15" } : null,
                     locked ? { opacity: 0.55 } : null,
                   ]}

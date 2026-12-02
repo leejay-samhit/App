@@ -67,6 +67,8 @@ export function BackupRestoreCard({ onDone }: { onDone?: () => void }) {
   const [uploadId, setUploadId] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [mode, setMode] = useState<"merge" | "wipe">("merge");
+  // WEB-V2-003 — keep today's categories & legal pages (default ON).
+  const [keepCurrent, setKeepCurrent] = useState(true);
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
@@ -134,7 +136,7 @@ export function BackupRestoreCard({ onDone }: { onDone?: () => void }) {
     if (!uploadId) return;
     setBusy(true); setResult(""); setProgress("Starting the restore…");
     try {
-      await api.post(`/admin/backup/restore-file/${uploadId}/apply`, { password, danger_pin: pin, mode });
+      await api.post(`/admin/backup/restore-file/${uploadId}/apply`, { password, danger_pin: pin, mode, keep_current: keepCurrent });
       const j = await poll(uploadId, ["done", "done_with_errors", "failed"], (d) => {
         const p = d.progress || {};
         setProgress(`Restoring… ${p.collections_done || 0}/${preview?.collections.length || "?"} tables${p.collection ? ` · ${p.collection}` : ""}`);
@@ -148,7 +150,7 @@ export function BackupRestoreCard({ onDone }: { onDone?: () => void }) {
     } catch (e) {
       notify("Restore failed", formatApiError(e));
     } finally { setBusy(false); setProgress(""); }
-  }, [uploadId, password, pin, mode, preview, onDone]);
+  }, [uploadId, password, pin, mode, keepCurrent, preview, onDone]);
 
   const confirmRestore = useCallback(() => {
     if (!preview) return;
@@ -244,6 +246,17 @@ export function BackupRestoreCard({ onDone }: { onDone?: () => void }) {
             </>
           )}
 
+          <TouchableOpacity onPress={() => setKeepCurrent((v) => !v)} style={styles.keepRow} testID="appbackup-keep-current">
+            <Feather name={keepCurrent ? "check-square" : "square"} size={18} color={keepCurrent ? colors.primary : colors.textMuted} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.modeBtnTitle}>Keep today&apos;s categories &amp; legal pages</Text>
+              <Text style={styles.modeBtnHint}>
+                {keepCurrent ? "Your current service/shop categories (with their images) and published legal pages stay exactly as they are."
+                  : "The backup's older categories and legal pages will replace today's."}
+              </Text>
+            </View>
+          </TouchableOpacity>
+
           <Text style={styles.fieldLabel}>6-DIGIT DANGER PIN</Text>
           <TextInput
             value={pin}
@@ -281,6 +294,8 @@ export function BackupRestoreCard({ onDone }: { onDone?: () => void }) {
 }
 
 const styles = StyleSheet.create({
+  keepRow: { flexDirection: "row", gap: 10, alignItems: "flex-start", padding: 12, borderRadius: 12, borderWidth: 1,
+    borderColor: colors.border, marginTop: 12, minHeight: 48 },
   card: {
     backgroundColor: colors.surface, borderRadius: radii.card, borderWidth: 1,
     borderColor: colors.border, padding: 14, marginBottom: 14,

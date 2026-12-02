@@ -343,6 +343,7 @@ export default function ShopScreen({ forcedMode }: { forcedMode?: Mode } = {}) {
                     key={c.id}
                     style={[
                       styles.catTile,
+                      (c as any).background ? { backgroundColor: (c as any).background } : null,
                       sel ? { borderColor: c.color, backgroundColor: c.color + "15" } : null,
                     ]}
                     onPress={() => setCategoryId(sel ? null : c.id)}

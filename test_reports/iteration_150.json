@@ -1,0 +1,35 @@
+{
+  "summary": "Frontend tests (390x844 mobile web) for the Dec-2026 category upgrade. 1) Colour pickers: icon colour / icon background / card background swatches, the custom hex inputs and 'Reset to default' all update cat-live-preview straight away (checked with computed styles). Save stored the values (#DC2626/#DDF2E8/#FFEEDD) and reopening the editor showed them again. An invalid hex is blocked by the backend with an error popup. The customer /services tile svc-cat-<id> shows the card background, icon background and icon colour. 2) Reassign: switching off a category that has a TEST provider opens cat-reassign-sheet. The sheet lists the provider, leaves out the source and inactive categories, and keeps Move disabled until a target is picked. cat-reassign-go moved the provider (confirmed in the DB: category_id, service_category and category_reassigned_from) and switched the old category off, with a 'Providers moved' popup. Delete on a category with providers opens the same sheet, and Cancel closes it with nothing changed. A category with no providers switches off normally. 3) Restore card: appbackup-keep-current only appears after a file is checked, is ON by default and its text changes when tapped. All restore-file endpoints were MOCKED with Playwright route interception, so no real restore ran. The MOCKED /apply request carried keep_current=true by default and false after unticking. All TEST data was deleted by id.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "PATCH/POST /api/admin/service-categories", "issue": "The bad-hex error shows the internal field name ('background must be a colour like #145C43'). Users see the label 'Card background'."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Delete confirm dialog", "issue": "Grammar: '1 provider use this category' should be 'uses' when the count is 1. Reference: app/admin/service-management.tsx:104", "testID": "del-<slug>", "priority": "low"},
+      {"component": "Delete with providers", "issue": "When the admin presses Delete, the sheet button says 'Move & switch off' and the category ends up switched off, not deleted. A second Delete is needed to remove it. This may be intended, but the sheet does not say so.", "testID": "cat-reassign-go", "priority": "low"},
+      {"component": "BackupRestoreCard reset()", "issue": "reset() does not set keepCurrent back to true (or mode back to merge). If the admin unticks the box and then picks another file in the same session, the next restore silently keeps the unticked choice. Reference: src/backup-restore-card.tsx:77", "testID": "appbackup-keep-current", "priority": "medium"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Category editor", "issues": ["autoCapitalize='characters' does nothing on web, so typed hex stays lowercase. The value saves fine, but a lowercase value never highlights the matching swatch because the check is val === cl.", "While a hex code is half typed (e.g. '#12'), the preview card turns transparent. This is cosmetic."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/iter150_ui_setup.py"],
+  "action_items": [
+    "In BackupRestoreCard reset(), add setKeepCurrent(true) (and probably setMode('merge')) so each new file starts with the safe default.",
+    "Optional: show friendly field labels in the colour validation error, and fix the 'provider use' grammar.",
+    "Optional: when the admin pressed Delete, finish with the delete after the move, or tell them the category was only switched off."
+  ],
+  "critical_code_review_comments": [
+    "_active_provider_q counts every user with is_service_provider=True whatever their service_status, so suspended or paused providers also block the switch-off and get moved. This is probably fine, but confirm it is what you want.",
+    "service-management.tsx is 869 lines; consider moving the editor modal into its own file."
+  ],
+  "updated_files": ["/app/backend/tests/iter150_ui_setup.py (new test helper only)"],
+  "success_rate": {"backend": "not in scope", "frontend": "100% of requested flows passed (3 low/medium polish issues)"},
+  "seed_data_creation": "Created TEST REA/REB/NOPROV/COLOR <rnd> categories and user test_prov_<rnd>@example.com (is_service_provider set directly in Mongo). All deleted by id and checked: 0 left.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin token comes from logging in with ADMIN_PASSWORD from the shell env. Inject it into localStorage keys auth_token and auth_refresh_token. Run `python tests/iter150_ui_setup.py setup|teardown` (state is kept in /tmp/iter150_state.json). The restore UI can be tested safely by intercepting **/api/admin/backup/restore-file/** with page.route.",
+  "rca_of_issue": ""
+}

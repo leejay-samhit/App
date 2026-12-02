@@ -119,3 +119,36 @@ def test_legacy_base64_migration():
         assert await migrate_category_images() == 0 or True                          # idempotent
         assert (await db.service_categories.find_one({"id": cid}))["icon_url"] == d["icon_url"]
     run(go())
+
+
+def test_reassign_before_disable():
+    async def go():
+        h, _ = await user()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://t/api", timeout=60) as c:
+            a = (await c.post("/admin/service-categories", headers=h, json={"name": f"Old {uuid.uuid4().hex[:4]}", "icon": "tool", "color": "#145C43"})).json()["category"]
+            b = (await c.post("/admin/service-categories", headers=h, json={"name": f"New {uuid.uuid4().hex[:4]}", "icon": "tool", "color": "#145C43"})).json()["category"]
+            pids = [f"prov-{uuid.uuid4().hex[:6]}" for _ in range(3)]
+            await db.users.insert_many([{"id": p, "name": p, "is_service_provider": True, "category_id": a["id"], "service_category": a["name"],
+                                         "service_radius_km": 7, "rating": 4.5, "created_at": NOW} for p in pids])
+            # disable / delete blocked while active providers remain
+            r = await c.patch(f"/admin/service-categories/{a['id']}", headers=h, json={"active": False})
+            assert r.status_code == 409 and r.json()["detail"]["code"] == "providers_assigned" and r.json()["detail"]["providers"] == 3
+            assert (await c.delete(f"/admin/service-categories/{a['id']}", headers=h)).status_code == 409
+            assert (await c.get(f"/admin/service-categories/{a['id']}/providers", headers=h)).json()["count"] == 3
+            # same / inactive target refused
+            assert (await c.post(f"/admin/service-categories/{a['id']}/reassign", headers=h, json={"to_category_id": a["id"]})).status_code == 400
+            r = await c.post(f"/admin/service-categories/{a['id']}/reassign", headers=h, json={"to_category_id": b["id"], "deactivate_old": True})
+            assert r.status_code == 200 and r.json()["moved"] == 3 and r.json()["deactivated"] is True
+            for p in pids:
+                u = await db.users.find_one({"id": p})
+                assert u["category_id"] == b["id"] and u["service_category"] == b["name"] and u["service_radius_km"] == 7 and u["rating"] == 4.5
+            assert (await db.service_categories.find_one({"id": a["id"]}))["active"] is False
+            # colours: save + clear back to default
+            r = await c.patch(f"/admin/service-categories/{b['id']}", headers=h, json={"icon_color": "#FFFFFF", "icon_background": "#145C43", "background": "#DDF2E8"})
+            cat = r.json()["category"]
+            assert (cat["icon_color"], cat["icon_background"], cat["background"]) == ("#FFFFFF", "#145C43", "#DDF2E8")
+            pub = next(x for x in (await c.get("/services/categories")).json()["categories"] if x["id"] == b["id"])
+            assert pub["background"] == "#DDF2E8"
+            r = await c.patch(f"/admin/service-categories/{b['id']}", headers=h, json={"icon_color": ""})
+            assert r.json()["category"]["icon_color"] == ""
+    run(go())

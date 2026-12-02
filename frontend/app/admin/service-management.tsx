@@ -31,6 +31,7 @@ import * as ImagePicker from "expo-image-picker";
 import { api, formatApiError, resolveImageUrl } from "../../src/api";
 import { uploadForm } from "../../src/utils/upload";
 import { safeServiceIcon, searchServiceIcons } from "../../src/service-icon-library";
+import { CategoryReassignSheet } from "../../src/category-reassign";
 import { colors, radii, spacing } from "../../src/theme";
 import { notify } from "../../src/notify";
 
@@ -38,6 +39,7 @@ import { notify } from "../../src/notify";
 const visualUri = (v: string) =>
   v.startsWith("/api/") || v.startsWith("http") ? resolveImageUrl(v) : v.startsWith("data:") ? v : `data:image/png;base64,${v}`;
 const safeIcon = safeServiceIcon;
+const EXTRA_SWATCHES = ["#FFFFFF", "#F6F8F7", "#DDF2E8", "#145C43", "#218565", "#17231E"];
 
 type Category = {
   id: string;
@@ -82,11 +84,15 @@ export default function AdminServiceApplicationManagement() {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  const [reassignFor, setReassignFor] = useState<Category | null>(null);
+  const providersBlocked = (e: any) => e?.response?.data?.detail?.code === "providers_assigned";
+
   const onToggleActive = async (cat: Category) => {
     try {
       await api.patch(`/admin/service-categories/${cat.id}`, { active: !cat.active });
       await load();
     } catch (e) {
+      if (providersBlocked(e)) return setReassignFor(cat);     // move providers first
       notify("Could not update", formatApiError(e));
     }
   };
@@ -95,7 +101,7 @@ export default function AdminServiceApplicationManagement() {
     notify(
       `Delete "${cat.name}"?`,
       cat.provider_count > 0
-        ? `${cat.provider_count} provider${cat.provider_count === 1 ? "" : "s"} use this category. We'll deactivate it instead of deleting so existing providers stay linked.`
+        ? `${cat.provider_count} provider${cat.provider_count === 1 ? " uses" : "s use"} this category. You'll move them to another category first; the old category is then switched off (kept, not deleted).`
         : "This category will be permanently removed.",
       [
         { text: "Cancel", style: "cancel" },
@@ -110,6 +116,7 @@ export default function AdminServiceApplicationManagement() {
                 notify("Deactivated", `Category hidden from users but kept for ${r.data.providers_using} existing provider(s).`);
               }
             } catch (e) {
+              if (providersBlocked(e)) return setReassignFor(cat);
               notify("Could not delete", formatApiError(e));
             }
           },
@@ -224,6 +231,8 @@ export default function AdminServiceApplicationManagement() {
         onClose={() => { setCreating(false); setEditing(null); }}
         onSaved={() => { setCreating(false); setEditing(null); load(); }}
       />
+      <CategoryReassignSheet from={reassignFor} all={items as any} onClose={() => setReassignFor(null)}
+        onDone={() => { setReassignFor(null); load(); }} />
     </SafeAreaView>
   );
 }
@@ -247,6 +256,10 @@ function CategoryEditor({
   const [icon, setIcon] = useState(category?.icon || "briefcase");
   const [iconQuery, setIconQuery] = useState("");
   const [color, setColor] = useState(category?.color || "#2563EB");
+  // Feature 2 — three optional overrides; "" = use the default look.
+  const [iconColor, setIconColor] = useState<string>((category as any)?.icon_color || "");
+  const [iconBg, setIconBg] = useState<string>((category as any)?.icon_background || "");
+  const [cardBg, setCardBg] = useState<string>((category as any)?.background || "");
   const [sortOrder, setSortOrder] = useState(String(category?.sort_order ?? 999));
   const [saving, setSaving] = useState(false);
 
@@ -332,6 +345,7 @@ function CategoryEditor({
         icon: safeIcon(icon),
         color: color || "#2563EB",
         sort_order: Number(sortOrder) || 0,
+        icon_color: iconColor, icon_background: iconBg, background: cardBg,
       };
       // Only changed visuals: stored ref (/api/img/…), AI data URL (stored by the
       // server on Save) or "" to go back to the built-in icon.
@@ -362,6 +376,9 @@ function CategoryEditor({
         setIcon(category?.icon || "briefcase");
         setIconQuery("");
         setColor(category?.color || "#2563EB");
+        setIconColor((category as any)?.icon_color || "");
+        setIconBg((category as any)?.icon_background || "");
+        setCardBg((category as any)?.background || "");
         setSortOrder(String(category?.sort_order ?? 999));
         setImageB64(category?.icon_url || category?.image_b64 || null);
         setBannerB64(category?.banner_url || category?.banner_b64 || null);
@@ -381,8 +398,8 @@ function CategoryEditor({
 
             <ScrollView contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
               {/* Live preview */}
-              <View style={styles.preview}>
-                <View style={[styles.previewIconWrap, { backgroundColor: color + "20", overflow: "hidden" }]}>
+              <View style={[styles.preview, cardBg ? { backgroundColor: cardBg } : null]} testID="cat-live-preview">
+                <View style={[styles.previewIconWrap, { backgroundColor: iconBg || color + "20", overflow: "hidden" }]}>
                   {imageB64 ? (
                     <Image
                       source={{ uri: visualUri(imageB64) }}
@@ -390,10 +407,11 @@ function CategoryEditor({
                       resizeMode="cover"
                     />
                   ) : (
-                    <Feather name={safeIcon(icon) as any} size={28} color={color} />
+                    <Feather name={safeIcon(icon) as any} size={28} color={iconColor || color} />
                   )}
                 </View>
                 <Text style={styles.previewName}>{name || "Category name"}</Text>
+                <Text style={styles.previewHint}>Exactly how customers see this tile</Text>
               </View>
 
               {/* Currently-applied AI images — quick visual + clear */}
@@ -688,6 +706,32 @@ function CategoryEditor({
                 })}
               </View>
 
+              {([
+                ["Icon colour", iconColor, setIconColor, "cat-icon-color"],
+                ["Icon background", iconBg, setIconBg, "cat-icon-bg"],
+                ["Card background", cardBg, setCardBg, "cat-card-bg"],
+              ] as const).map(([label, val, set, tid]) => (
+                <View key={tid}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                    <Text style={styles.label}>{label}</Text>
+                    <TouchableOpacity onPress={() => set("")} testID={`${tid}-default`} style={{ minHeight: 32, justifyContent: "center" }}>
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: val ? colors.primary : colors.textMuted }}>
+                        {val ? "Reset to default" : "Default"}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.pickerGrid}>
+                    {[...EXTRA_SWATCHES, ...COLOR_PRESETS].map((cl) => (
+                      <TouchableOpacity key={cl} onPress={() => set(cl)} testID={`${tid}-${cl.slice(1)}`}
+                        style={[styles.colorTile, { backgroundColor: cl, borderWidth: val === cl ? 3 : 1, borderColor: val === cl ? colors.textMain : colors.border }]} />
+                    ))}
+                  </View>
+                  <TextInput value={val} onChangeText={(t) => set(t.trim().slice(0, 7).toUpperCase())} autoCapitalize="characters"
+                    placeholder="Custom #RRGGBB" placeholderTextColor={colors.textMuted} testID={`${tid}-hex`}
+                    style={[styles.input, val && !/^#[0-9A-Fa-f]{6}$/.test(val) ? { borderColor: colors.error } : null]} />
+                </View>
+              ))}
+
               <Text style={styles.label}>Sort order (lower = appears first)</Text>
               <TextInput
                 style={styles.input}
@@ -785,6 +829,7 @@ const styles = StyleSheet.create({
   },
   previewIconWrap: { width: 60, height: 60, borderRadius: 16, alignItems: "center", justifyContent: "center", marginBottom: 8 },
   previewName: { fontSize: 14, fontWeight: "700", color: colors.textMain },
+  previewHint: { fontSize: 11, color: colors.textMuted, marginTop: 2 },
   label: { fontSize: 12, fontWeight: "700", color: colors.textMuted, marginTop: 12, marginBottom: 8, letterSpacing: 0.6 },
   input: {
     backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
