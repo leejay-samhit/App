@@ -57,6 +57,15 @@ async def _assert_comm_allowed(user: Dict[str, Any], request: Request) -> None:
         raise HTTPException(status_code=403, detail=detail)
 
 
+async def require_comm_read(request: Request, user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    """Dec 2026 (BUG-003) — the same gate for chat READS: an unverified user
+    can't open the chat list, history, media or the live socket by calling
+    the API directly. Still only when the admin switch is on; staff exempt.
+    Support, blocking and reporting stay open."""
+    await _assert_comm_allowed(user, request)
+    return user
+
+
 EDIT_WINDOW_MIN = 15
 
 
@@ -419,7 +428,7 @@ def _public_match_brief(u: Dict[str, Any], include_codes: bool) -> Dict[str, Any
 async def search_by_refcode(
     code: str = Query("", max_length=60),
     user_id: str = Query("", max_length=64),
-    user: Dict[str, Any] = Depends(get_current_user),
+    user: Dict[str, Any] = Depends(require_comm_read),
 ):
     """Find a person by referral code OR by name.
 
@@ -613,7 +622,7 @@ async def send_chat_request(body: ChatRequestIn, request: Request, user: Dict[st
 
 
 @router.get("/chat/requests")
-async def list_my_requests(user: Dict[str, Any] = Depends(get_current_user)):
+async def list_my_requests(user: Dict[str, Any] = Depends(require_comm_read)):
     """Pending requests — incoming (to me) and outgoing (from me)."""
     cur_in = db.chat_requests.find({"to_user_id": user["id"], "status": "pending"}).sort("created_at", -1)
     cur_out = db.chat_requests.find({"from_user_id": user["id"], "status": "pending"}).sort("created_at", -1)
@@ -709,7 +718,7 @@ async def contact_support(request: Request, body: Dict[str, Any] = {}, user: Dic
 
 
 @router.get("/chat/threads")
-async def list_threads(user: Dict[str, Any] = Depends(get_current_user)):
+async def list_threads(user: Dict[str, Any] = Depends(require_comm_read)):
     """Approved chats. Downline threads come first with a `is_downline=true` flag."""
     cursor = db.chat_threads.find({"participants": user["id"]}).sort("last_message_at", -1)
     threads = await cursor.to_list(500)
@@ -772,7 +781,7 @@ async def _assert_thread_member(thread_id: str, user_id: str) -> Dict[str, Any]:
 async def search_messages(
     q: str = Query(..., min_length=2, max_length=80),
     thread_id: Optional[str] = None,
-    user: Dict[str, Any] = Depends(get_current_user),
+    user: Dict[str, Any] = Depends(require_comm_read),
 ):
     """Full-text search across the caller's threads.
 
@@ -798,7 +807,7 @@ async def search_messages(
 
 
 @router.get("/chat/{thread_id}/messages")
-async def list_messages(thread_id: str, before: Optional[str] = None, limit: int = 50, user: Dict[str, Any] = Depends(get_current_user)):
+async def list_messages(thread_id: str, before: Optional[str] = None, limit: int = 50, user: Dict[str, Any] = Depends(require_comm_read)):
     await _assert_thread_member(thread_id, user["id"])
     limit = max(1, min(200, int(limit or 50)))
     q: Dict[str, Any] = {"thread_id": thread_id, "hidden_for_users": {"$ne": user["id"]}}
@@ -1124,7 +1133,7 @@ async def clear_thread_messages(
 
 
 @router.get("/chat/{thread_id}/details")
-async def thread_details(thread_id: str, user: Dict[str, Any] = Depends(get_current_user)):
+async def thread_details(thread_id: str, user: Dict[str, Any] = Depends(require_comm_read)):
     """June 2026 — header tap shows the 'other party' profile-card.
 
     Returns the masked user brief PLUS aggregate counts the chat
@@ -1214,7 +1223,7 @@ async def _vendor_shop_card(other_doc: Optional[Dict[str, Any]]) -> Optional[Dic
 
 
 @router.get("/chat/{thread_id}/media")
-async def thread_media(thread_id: str, limit: int = 200, user: Dict[str, Any] = Depends(get_current_user)):
+async def thread_media(thread_id: str, limit: int = 200, user: Dict[str, Any] = Depends(require_comm_read)):
     """All image attachments in this thread (chronological)."""
     await _assert_thread_member(thread_id, user["id"])
     rows = await db.chat_messages.find(
@@ -1276,7 +1285,7 @@ async def toggle_star(msg_id: str, user: Dict[str, Any] = Depends(get_current_us
 
 
 @router.get("/chat/starred")
-async def list_starred(limit: int = 100, user: Dict[str, Any] = Depends(get_current_user)):
+async def list_starred(limit: int = 100, user: Dict[str, Any] = Depends(require_comm_read)):
     rows = await db.chat_messages.find(
         {"starred_by": user["id"], "deleted_for_everyone": {"$ne": True}, "hidden_for_users": {"$ne": user["id"]}},
         {"_id": 0},
@@ -1327,7 +1336,7 @@ async def typing_ping(thread_id: str, user: Dict[str, Any] = Depends(get_current
 
 # ── Online / last-seen for the OTHER party of a thread ──
 @router.get("/chat/{thread_id}/presence")
-async def thread_presence(thread_id: str, user: Dict[str, Any] = Depends(get_current_user)):
+async def thread_presence(thread_id: str, user: Dict[str, Any] = Depends(require_comm_read)):
     t = await _assert_thread_member(thread_id, user["id"])
     other_id = next((p for p in t["participants"] if p != user["id"]), None)
     if not other_id:
@@ -1428,7 +1437,7 @@ async def delete_for_everyone(msg_id: str, user: Dict[str, Any] = Depends(get_cu
 # ============== WebSocket ==============
 
 @router.post("/chat/ws-ticket")
-async def chat_ws_ticket(user: Dict[str, Any] = Depends(get_current_user)):
+async def chat_ws_ticket(user: Dict[str, Any] = Depends(require_comm_read)):
     """One-time, 60-second ticket for opening the chat socket.
 
     Nov 2026 — the socket used to take the access token in its URL, where

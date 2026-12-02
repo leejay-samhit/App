@@ -21,12 +21,13 @@ function wsUrl(ticket: string): string {
 // The socket URL carries a one-time, 60-second ticket — never the login
 // token, which proxies and access logs would otherwise keep. Fetched through
 // the shared api client so an expired access token is refreshed first.
-async function fetchTicket(): Promise<string | null> {
+// "gated" = chat paused until verification (BUG-003): retry slowly, not every few seconds.
+async function fetchTicket(): Promise<string | null | "gated"> {
   try {
     const { data } = await api.post("/chat/ws-ticket");
     return typeof data?.ticket === "string" ? data.ticket : null;
-  } catch {
-    return null;
+  } catch (e: any) {
+    return e?.response?.data?.detail?.code === "comm_verification_required" ? "gated" : null;
   }
 }
 
@@ -94,6 +95,10 @@ export function useChatSocket(onEvent: (ev: ChatSocketEvent) => void) {
       }
       const ticket = await fetchTicket();
       if (cancelled || paused) return;
+      if (ticket === "gated") {
+        timer = setTimeout(connect, 60_000);
+        return;
+      }
       if (!ticket) {
         // Expired token or offline: api.ts refreshes the token on the next
         // REST call; retry with the normal backoff.

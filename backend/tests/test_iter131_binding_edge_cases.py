@@ -239,7 +239,10 @@ def test_10_enforce_gate_and_shopping_open():
     assert r.json()["detail"]["missing"] == ["device"]
     r = requests.post(f"{API}/chat/request", headers=h(S["u2"], S["d2"]), json={"to_user_id": S["u2"]["id"]}, timeout=30)
     assert r.status_code == 400  # gate passed with device
-    assert requests.get(f"{API}/chat/threads", headers=h(S["u2"]), timeout=30).status_code == 200
+    # Dec 2026 (BUG-003) — chat READS are gated too; with the device they open.
+    assert requests.get(f"{API}/chat/threads", headers=h(S["u2"]), timeout=30).status_code == 403
+    assert requests.get(f"{API}/chat/threads", headers=h(S["u2"], S["d2"]), timeout=30).status_code == 200
+    assert requests.post(f"{API}/chat/ws-ticket", headers=h(S["u2"]), timeout=30).status_code == 403
     for p in ("/auth/me", "/cart", "/orders/me"):
         assert requests.get(f"{API}{p}", headers=h(S["u2"]), timeout=30).status_code == 200, p
     patch_policy(device_binding_enabled=False, enforce_comm=False)

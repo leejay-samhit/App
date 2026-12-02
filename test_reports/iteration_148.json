@@ -1,0 +1,25 @@
+{
+  "summary": "Retested iteration_147 at 390x844 on the public preview URL. Everything passed. HIGH BUG-003: with enforce_comm ON, the Friends tab keeps showing friends-verify-gate (checked every 2.5 s for 15 s, the URL stayed /chat, and the card showed '2 of 3 steps done' with SIM marked Needed). friends-verify-refresh calls binding-status again and stays on the card. friends-verify-go opens /secure-verification, which is the right page for the pending SIM step. Chat WRITE: sending a message from /chat/<thread> while unverified returns POST 403, redirects to /secure-verification and shows a 'Send failed' dialog. The API also refuses POST /chat/request with 403 comm_verification_required. LOW items with the policy OFF: the header reads 'Secure your Chat', progress says '1 of 1 steps done', and 'Your Chat is ready.' appears once (secure-verify-success). POS: a forced search failure clears the old results (2 to 0) and shows the error, the Retry button is 64x44, and Retry runs the search again. The Friends list is normal with the policy OFF.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Friends gate (policy ON)", "issue": "Minor and invisible to the user: while blocked, the chat socket keeps calling POST /chat/ws-ticket (5 times in about 15 s, all 403), and GET /chat/threads and /chat/requests still fire once before the verification state loads. There is no redirect, just wasted calls.", "affected_testIDs": ["friends-verify-gate"]},
+      {"flow": "Chat thread while blocked", "issue": "Minor: opening /chat/<id> while blocked shows an empty 'Chat ?' screen with no explanation, because details and messages return 403. The guidance only appears after the user tries to send.", "affected_testIDs": ["composer-input"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_seed_iter156.py", "/app/backend/tests/ui_thread_iter148.py"],
+  "action_items": [
+    "Optional LOW: in useChatSocket, stop retrying ws-ticket after a 403 comm_verification_required, or pass enabled=!verify.blocked. Skip load() until verify.state has loaded.",
+    "Optional LOW: show the verification gate (or a short notice) on chat/[id] when details return 403 comm_verification_required."
+  ],
+  "critical_code_review_comments": ["The api.ts 403 handler now redirects only for non-GET requests other than ws-ticket. ws-ticket is a POST, so it is special-cased by URL, which works."],
+  "updated_files": ["/app/backend/tests/ui_thread_iter148.py (new test helper)"],
+  "success_rate": {"backend": "n/a (1 API write check passed)", "frontend": "100%"},
+  "seed_data_creation": "Seeded the TEST_i156 users and products plus one chat request and thread between them. All of it was deleted by id afterwards (0 left). The binding policy was switched ON and then restored exactly (verified: all keys match, enforce_comm, device and sim are false). Festival and branding settings were not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run ui_seed_iter156.py seed, then ui_thread_iter148.py create (needs policy OFF), then ui_seed_iter156.py policy_on. Test, then run policy_restore, ui_thread_iter148.py clean, and ui_seed_iter156.py clean."
+}

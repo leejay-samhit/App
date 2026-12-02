@@ -15,22 +15,23 @@ import { syncGet, syncSet } from "./sync-store";
 /** Mirror of the branding cache, kept in sync by BrandingProvider. */
 export const PALETTE_CACHE_KEY = "@app/paletteV1";
 
+// Dec 2026 — Slangcart Green + White (Design C) for the whole app.
 const BASE_COLORS = {
-  background: "#FAF9F6",
+  background: "#F6F8F7",
   surface: "#FFFFFF",
-  surfaceMuted: "#F3F1EC",
-  primary: "#143D2E",
+  surfaceMuted: "#EEF3F0",
+  primary: "#145C43",
   primaryFg: "#FFFFFF",
   accent: "#E57A44",
   accentFg: "#FFFFFF",
   success: "#2E7D52",
   warning: "#D9A05B",
   error: "#B3261E",
-  textMain: "#1C2520",
-  textMuted: "#6B7280",
-  border: "#E5E4E0",
-  brand500: "#2C6B50",
-  brand100: "#DDE8E2",
+  textMain: "#17231E",
+  textMuted: "#737D77",
+  border: "#E8EDE9",
+  brand500: "#218565",
+  brand100: "#DDF2E8",
 };
 
 function bootPalette(): typeof BASE_COLORS {

@@ -39,6 +39,8 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from pymongo.errors import DuplicateKeyError
+
 from core.db import db
 from core.security import require_admin
 from core.utils import now_utc
@@ -248,6 +250,36 @@ async def initiate_refund(
     payload: RefundRequest,
     admin: Dict[str, Any] = Depends(require_admin),
 ):
+    """One joining-fee refund per user — even when submitted twice at once.
+
+    A lock row keyed by the user is inserted BEFORE any money moves (Mongo's
+    unique `_id` makes the second, simultaneous request fail). Validation
+    errors (all raised before money moves) release the lock; an unexpected
+    failure mid-way keeps it as `failed` so nobody can re-run a half-done
+    refund blind — it needs a manual review.
+    """
+    lock_id = f"member:{payload.target_user_id}"
+    try:
+        await db.refund_locks.insert_one({"_id": lock_id, "status": "running",
+                                          "by": admin.get("id"), "at": now_utc().isoformat()})
+    except DuplicateKeyError:
+        lock = await db.refund_locks.find_one({"_id": lock_id}) or {}
+        raise HTTPException(status_code=409, detail=(
+            "This user's refund stopped part-way. Please review it before trying again."
+            if lock.get("status") == "failed" else "User already refunded or a refund is in progress"))
+    try:
+        result = await _initiate_refund(payload, admin)
+    except HTTPException:
+        await db.refund_locks.delete_one({"_id": lock_id, "status": "running"})   # nothing was moved
+        raise
+    except Exception:
+        await db.refund_locks.update_one({"_id": lock_id}, {"$set": {"status": "failed", "failed_at": now_utc().isoformat()}})
+        raise
+    await db.refund_locks.update_one({"_id": lock_id}, {"$set": {"status": "done", "refund_id": result["refund"]["id"]}})
+    return result
+
+
+async def _initiate_refund(payload: RefundRequest, admin: Dict[str, Any]) -> Dict[str, Any]:
     if payload.final_action not in ("soft_delete", "remove_referral"):
         raise HTTPException(status_code=400, detail="final_action must be soft_delete or remove_referral")
 

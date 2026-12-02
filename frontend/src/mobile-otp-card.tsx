@@ -190,8 +190,9 @@ export function MobileOtpCard({ mode, onVerified, onMobileChange }: Props) {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: colors.surface, borderRadius: radii.card, padding: spacing.screen,
+    backgroundColor: colors.surface, borderRadius: 20, padding: spacing.screen,
     borderWidth: 1, borderColor: colors.border, gap: 12,
+    shadowColor: colors.primary, shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 1,
   },
   title: { fontSize: 18, fontWeight: "900", color: colors.textMain },
   sub: { fontSize: 12.5, color: colors.textMuted, lineHeight: 18 },
@@ -210,7 +211,7 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
-    backgroundColor: colors.primary, borderRadius: radii.button, minHeight: 50,
+    backgroundColor: colors.primary, borderRadius: 14, minHeight: 52,
   },
   btnDisabled: { opacity: 0.5 },
   primaryBtnText: { color: colors.primaryFg, fontSize: 14.5, fontWeight: "900" },

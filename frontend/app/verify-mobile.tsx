@@ -15,6 +15,7 @@ import { MobileOtpCard } from "../src/mobile-otp-card";
 import { SmsVerifyCard, fetchVerificationMethods } from "../src/sms-verify-card";
 import { useAuth } from "../src/auth";
 import { colors, radii, spacing } from "../src/theme";
+import { GlassHero } from "../src/ui/premium";
 
 export default function VerifyMobileScreen() {
   const router = useRouter();
@@ -33,16 +34,9 @@ export default function VerifyMobileScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        <View style={styles.hero}>
-          <View style={styles.heroIcon}>
-            <Feather name="smartphone" size={22} color={colors.primary} />
-          </View>
-          <Text style={styles.heroTitle}>One last step</Text>
-          <Text style={styles.heroSub}>
-            Add the mobile number your orders and deliveries will use. We verify it with a
-            WhatsApp code so nobody else can claim it.
-          </Text>
-        </View>
+        {/* BUG-006 (Dec 2026) — same Glass & Cards language as Profile. */}
+        <GlassHero icon="smartphone" title="Let's verify your number"
+          subtitle="Your number helps us connect your orders and deliveries securely." testID="verify-mobile-hero" />
 
         <MobileOtpCard
           mode="gate"
@@ -54,6 +48,9 @@ export default function VerifyMobileScreen() {
         />
 
         {methods.smsAvailable && (methods.smsPolicy === "always" || !methods.whatsappAvailable) ? (
+          <>
+          <Text style={styles.altHead}>Verify by SMS instead</Text>
+          <Text style={styles.altSub}>Your operator&apos;s standard SMS charges may apply.</Text>
           <SmsVerifyCard
             mobile={typedMobile}
             onVerified={async () => {
@@ -61,12 +58,13 @@ export default function VerifyMobileScreen() {
               router.replace("/(tabs)/shop");
             }}
           />
+          </>
         ) : null}
 
         <View style={styles.reassure}>
           <Feather name="shield" size={14} color={colors.success} />
           <Text style={styles.reassureText}>
-            Free to join — no registration fee and no membership needed.
+            Free to join — no registration fee and no membership required.
           </Text>
         </View>
 
@@ -85,17 +83,12 @@ export default function VerifyMobileScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   body: { padding: spacing.screen, gap: 16, paddingBottom: 48 },
-  hero: { gap: 8, paddingTop: 12 },
-  heroIcon: {
-    width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center",
-    backgroundColor: colors.brand100,
-  },
-  heroTitle: { fontSize: 24, fontWeight: "900", color: colors.textMain },
-  heroSub: { fontSize: 13.5, color: colors.textMuted, lineHeight: 20 },
   reassure: {
     flexDirection: "row", alignItems: "center", gap: 8,
-    backgroundColor: colors.surfaceMuted, borderRadius: radii.button, padding: 12,
+    backgroundColor: colors.brand100, borderRadius: 16, padding: 14,
   },
+  altHead: { fontSize: 15, fontWeight: "800", color: colors.textMain, marginTop: 4 },
+  altSub: { fontSize: 12.5, color: colors.textMuted, marginTop: -10 },
   reassureText: { flex: 1, fontSize: 12.5, color: colors.textMain, fontWeight: "700" },
   skipBtn: { minHeight: 44, alignItems: "center", justifyContent: "center" },
   skipText: { fontSize: 13, fontWeight: "800", color: colors.textMuted },

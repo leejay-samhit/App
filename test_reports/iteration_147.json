@@ -1,0 +1,35 @@
+{
+  "summary": "Ran a live backend pytest against the public URL: 12/12 passed. It covered BUG-001 POS search (auth, 8x repeat consistency, vendor isolation, SKU/serial/IMEI/partial matches, no-match) and BUG-003 chat read gating (policy OFF: open; policy ON: threads/requests/messages/search/ws-ticket return 403 comm_verification_required; staff exempt; policy restored exactly). UI tests at 390x844 covered BUG-004 Profile (hero, masked mobile, status pill, 7 ACCOUNT rows plus Edit Profile all reach the right route, tabs intact), BUG-005 secure-verification (OFF and ON states, STEP labels, chips, step-sim-unsupported on web, no code input), BUG-006 verify-mobile, POS search UI (searching, results, hit label, no-match, error, Retry) and Friends/Shop/Dashboard with the policy OFF. Everything listed passed except one HIGH bug: with the policy ON, the Friends gate card (BUG-003 UI) is never visible because the app pushes the user to /secure-verification right away. No deprecated Expo packages and no SafeAreaView issues found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Friends tab gate (app/(tabs)/chat.tsx + src/api.ts)", "issue": "With enforce_comm ON and an unverified user, tapping Friends sends the user straight to /secure-verification, so the friends-verify-gate card is mounted but never visible. RCA: chat.tsx useFocusEffect calls load() (GET /chat/threads and /chat/requests) and useChatSocket (POST /chat/ws-ticket) before useChatVerification has its state. verify.blocked starts as false because state is null, and the socket is never gated at all. The 403 comm_verification_required responses hit the global interceptor in src/api.ts:206-212, which runs router.push('/secure-verification'). The socket keeps retrying ws-ticket with backoff (6+ 403s seen), so the user is pushed again and cannot stay on Friends.", "testID": "friends-verify-gate", "priority": "HIGH"},
+      {"component": "secure-verification hero copy", "issue": "With the policy OFF (default), allDone=true, so the hero reads 'Your Chat is ready' / 'All three checks are done on this phone.' while the progress bar shows '1 of 3 steps done'. Steps 2 and 3 show 'Not required' but the copy says all three are done. 'Your Chat is ready' also appears twice (hero and success card). Reference: app/secure-verification.tsx:257-281", "testID": "secure-verify-hero", "priority": "LOW"},
+      {"component": "POS search error state", "issue": "When a search fails, results from the previous query stay listed under the 'Couldn't search' error (seen: error for 'phone z' with the old IMEI hit still showing). The Retry button is 64x36, below the 44px minimum. Reference: app/vendor/pos.tsx:84-96,186-193", "testID": "pos-search-retry", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Policy ON -> Friends tab", "issue": "Chat read APIs are called before the verification state is known, and the socket is not gated (see RCA)", "affected_testIDs": ["friends-verify-gate", "friends-verify-go", "friends-verify-refresh"]}
+    ],
+    "design_issues": [
+      {"screen": "Profile", "issues": ["'Secure Chat Verification' wraps to 2 lines next to the status chip at 390px width. Acceptable, but the row grows from 64 to 71px."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter156_pos_search_chat_read_gate.py", "/app/backend/tests/ui_seed_iter156.py", "/app/test_reports/pytest/iter156.xml"],
+  "action_items": [
+    "HIGH: app/(tabs)/chat.tsx - don't call load() or open the chat socket until verify.state is loaded and !verify.blocked (e.g. `if (!verify.state || verify.blocked) return`). Pass an enabled flag to useChatSocket so ws-ticket isn't requested while blocked. Also make the socket stop retrying on 403 comm_verification_required. Consider skipping the global router.push in src/api.ts for GET chat reads made from the Friends tab, so the gate card is what the user sees.",
+    "LOW: secure-verification - when the policy is OFF, use hero copy that doesn't claim 'All three checks are done' (or count 'Not required' steps toward progress), and drop the duplicate 'Your Chat is ready'.",
+    "LOW: POS - clear `found` when a search errors (or when a new term starts), and make the Retry button at least 44px tall."
+  ],
+  "critical_code_review_comments": [
+    "app/(tabs)/profile.tsx is 711 lines (over 700); consider splitting the payout and biometric sections out.",
+    "chat-verify-gate useChatVerification: blocked=false while state is null, which causes the race above. Expose a `loading` flag and gate on it."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter156_pos_search_chat_read_gate.py (new)", "/app/backend/tests/ui_seed_iter156.py (new)"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "~90% (Friends gate card not reachable with policy ON)"},
+  "seed_data_creation": "Created TEST_i156 users and products (ids test-i156*, test-i156ui-*) and deleted them by id afterwards (verified 0 left). The binding policy was switched ON temporarily and restored exactly to {sim:false, device:false, enforce_comm:false, max_devices:3, ...} (verified). Branding and festival settings were not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use ui_seed_iter156.py seed|clean|policy_on|policy_restore (it reads ADMIN_PASSWORD from the process env). The UI user test_i156ui_user@test.com / test_i156ui_vendor@test.com uses password TEST_Pass@156 and only exists after seeding. testbuyer@test.com has no phone, so it lands on /verify-mobile. Retest: policy_on, log in as the TEST user, tap Friends, and expect the friends-verify-gate card to stay visible (no auto-redirect).",
+  "rca_of_issue": "Repro: run policy_on (device+sim+enforce), log in as the unverified TEST user and tap Friends. The URL becomes /secure-verification within about 1s, with 403s on /chat/threads, /chat/requests and /chat/ws-ticket (x3+). The friends-verify-gate element exists in the DOM but is not visible. Cause and fix are described in ui_bugs[0] and action_items[0]."
+}

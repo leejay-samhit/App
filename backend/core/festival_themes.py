@@ -35,21 +35,21 @@ def _artwork_prompt(mood: str) -> str:
 # The default Slangcart palette, kept here so "restore default" never has to
 # guess. Mirrors frontend/src/theme.ts.
 DEFAULT_PALETTE: Dict[str, str] = {
-    "background": "#FAF9F6",
+    "background": "#F6F8F7",
     "surface": "#FFFFFF",
-    "surfaceMuted": "#F3F1EC",
-    "primary": "#143D2E",
+    "surfaceMuted": "#EEF3F0",
+    "primary": "#145C43",
     "primaryFg": "#FFFFFF",
     "accent": "#E57A44",
     "accentFg": "#FFFFFF",
     "success": "#2E7D52",
     "warning": "#D9A05B",
     "error": "#B3261E",
-    "textMain": "#1C2520",
-    "textMuted": "#6B7280",
-    "border": "#E5E4E0",
-    "brand500": "#2C6B50",
-    "brand100": "#DDE8E2",
+    "textMain": "#17231E",
+    "textMuted": "#737D77",
+    "border": "#E8EDE9",
+    "brand500": "#218565",
+    "brand100": "#DDF2E8",
 }
 
 DEFAULT_GRADIENT: Dict[str, str] = {
@@ -527,3 +527,24 @@ def list_festivals() -> List[Dict[str, Any]]:
 
 def get_festival(fid: str) -> Optional[Dict[str, Any]]:
     return FESTIVAL_BY_ID.get((fid or "").strip().lower())
+
+
+# ── Dec 2026 — whole-app move to Slangcart Green + White (Design C) ──────────
+# Saved palettes that are still EXACTLY the old factory green move to the new
+# factory palette. Anything an admin customised (any other primary) is left
+# alone, as is an active festival's own palette. Idempotent.
+_OLD_FACTORY_PRIMARY = "#143D2E"
+
+
+async def migrate_factory_palette() -> int:
+    from core.db import db
+    st = await db.settings.find_one({"id": "branding"}) or {}
+    upd: Dict[str, Any] = {}
+    for field in ("colors", "pre_festival_colors"):
+        pal = st.get(field) or {}
+        if (pal.get("primary") or "").upper() == _OLD_FACTORY_PRIMARY:
+            upd[field] = {**pal, **DEFAULT_PALETTE}
+    if upd:
+        upd["palette_migrated_dec2026"] = True
+        await db.settings.update_one({"id": "branding"}, {"$set": upd})
+    return len(upd)

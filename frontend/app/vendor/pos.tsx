@@ -2,14 +2,13 @@
 // Users add products from their catalogue, tweak qty/discount/GST inline,
 // split the payment across cash / UPI / card, then POST to
 // /api/vendor/me/pos/sales. Server recomputes totals and decrements stock.
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Modal, ActivityIndicator, KeyboardAvoidingView, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { Stack, useRouter } from "expo-router";
 import { api, formatApiError } from "../../src/api";
 import { colors, spacing, formatINR } from "../../src/theme";
-import { matchDeviceCode } from "../../src/device-identity";
 import {
   PosSaleItem, PosPayment, PosCustomer, PosPaymentMode,
   computeBillTotals, createSale, getPosSettings, peekInvoiceNo, PosSettings,
@@ -48,7 +47,7 @@ export default function VendorPOS() {
       // Jun 2026 — POS bills from the WHOLE catalogue, so page through the
       // (now paginated) vendor product list instead of taking one slice.
       const all: Product[] = [];
-      for (let offset = 0; offset < 10000; offset += 300) {
+      for (let offset = 0; offset < 300; offset += 300) {   // first page only: search is server-side now
         const r = await api.get<any>("/vendor/me/products", { params: { limit: 300, offset } });
         const page: Product[] = Array.isArray(r.data) ? r.data : (r.data?.items || []);
         all.push(...page);
@@ -63,20 +62,41 @@ export default function VendorPOS() {
 
   useEffect(() => { load(); }, [load]);
 
-  const filtered = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    if (!s) return products.map(p => ({ p, hit: null as any }));
-    // Oct 2026 — POS search now also matches serial numbers and IMEIs,
-    // including every per-unit code, so a phone shop can bill by scanning
-    // the box instead of remembering the product name.
-    const out: { p: Product; hit: { code: string; label: string } | null }[] = [];
-    for (const p of products) {
-      if ((p.name || "").toLowerCase().includes(s)) { out.push({ p, hit: null }); continue; }
-      const hit = matchDeviceCode(p as any, q);
-      if (hit) out.push({ p, hit });
-    }
-    return out;
-  }, [q, products]);
+  // Dec 2026 (BUG-001) — search runs on the SERVER, so it never depends on
+  // how much of the catalogue this phone has downloaded. 250 ms debounce;
+  // every request carries a sequence number and only the newest one may
+  // update the list, so a slow earlier answer can never replace a newer one.
+  const [found, setFound] = useState<{ p: Product; hit: { code: string; label: string } | null }[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchErr, setSearchErr] = useState("");
+  const [searchTick, setSearchTick] = useState(0);
+  const seq = useRef(0);
+  useEffect(() => {
+    const term = q.trim();
+    const my = ++seq.current;
+    if (!term) { setFound([]); setSearching(false); setSearchErr(""); return; }
+    setSearching(true); setSearchErr("");
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const t = setTimeout(async () => {
+      try {
+        const r = await api.get<any>("/vendor/me/pos/search", { params: { q: term, limit: 30 }, signal: ctrl?.signal as any });
+        if (my !== seq.current) return;
+        setFound((r.data?.items || []).map((p: any) => ({ p, hit: p.pos_hit || null })));
+      } catch (e: any) {
+        if (my !== seq.current || e?.name === "CanceledError" || e?.code === "ERR_CANCELED") return;
+        setFound([]);
+        setSearchErr(formatApiError(e));
+      } finally {
+        if (my === seq.current) setSearching(false);
+      }
+    }, 250);
+    return () => { clearTimeout(t); ctrl?.abort(); };
+  }, [q, searchTick]);
+
+  const filtered = useMemo(
+    () => (q.trim() ? found : products.slice(0, 30).map(p => ({ p, hit: null as any }))),
+    [q, found, products],
+  );
 
   const addToCart = (p: Product) => {
     setCart(prev => {
@@ -145,7 +165,7 @@ export default function VendorPOS() {
             <TextInput
               value={q}
               onChangeText={setQ}
-              placeholder="Search name, serial number or IMEI…"
+              placeholder="Search name, SKU, serial or IMEI…"
               placeholderTextColor={colors.textMuted}
               style={styles.searchInput}
               autoCapitalize="none"
@@ -158,9 +178,23 @@ export default function VendorPOS() {
               </TouchableOpacity>
             ) : null}
           </View>
-          {q.trim() && filtered.length === 0 ? (
+          {q.trim() && searching ? (
+            <View style={styles.searchState} testID="pos-searching">
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={styles.prodMeta}>Searching…</Text>
+            </View>
+          ) : null}
+          {q.trim() && !searching && searchErr ? (
+            <View style={styles.searchState} testID="pos-search-error">
+              <Text style={[styles.noMatch, { flex: 1, marginTop: 0 }]}>Couldn&apos;t search: {searchErr}</Text>
+              <TouchableOpacity onPress={() => setSearchTick((n) => n + 1)} style={styles.retryBtn} testID="pos-search-retry">
+                <Text style={styles.retryText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          {q.trim() && !searching && !searchErr && filtered.length === 0 ? (
             <Text style={styles.noMatch} testID="pos-no-match">
-              No product matches “{q.trim()}”. Serial numbers and IMEIs are searched too — check the product's Device Identity.
+              No product matches “{q.trim()}”. Names, SKU, serial numbers and IMEIs are all searched.
             </Text>
           ) : null}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
@@ -346,6 +380,9 @@ const styles = StyleSheet.create({
   sub: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
   searchWrap: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.surfaceMuted, borderRadius: 10, paddingHorizontal: 12, height: 40 },
   searchInput: { flex: 1, color: colors.textMain },
+  searchState: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
+  retryBtn: { minHeight: 44, paddingHorizontal: 14, borderRadius: 10, backgroundColor: colors.primary, justifyContent: "center" },
+  retryText: { color: colors.primaryFg, fontWeight: "700" },
   prodChip: { minWidth: 140, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 10, marginRight: 8 },
   prodName: { fontSize: 13, fontWeight: "700", color: colors.textMain },
   prodMeta: { fontSize: 11, color: colors.textMuted, marginTop: 3 },

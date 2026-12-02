@@ -184,9 +184,12 @@ export default function ChatThreadScreen() {
       setThread(t);
       setMessages(mRes.data?.messages || []);
       setTimeout(() => scrollRef.current?.scrollToEnd({ animated: false }), 50);
-    } catch (e) { /* swallow */ }
+    } catch (e: any) {
+      // Chat paused until verification (BUG-003) → back to Friends, which explains why.
+      if (e?.response?.data?.detail?.code === "comm_verification_required") router.replace("/(tabs)/chat" as any);
+    }
     finally { setLoading(false); }
-  }, [threadId]);
+  }, [threadId, router]);
 
   useEffect(() => { load(); }, [load]);
   // Fetch the seller shop card once per thread — it also warms the

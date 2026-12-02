@@ -6429,7 +6429,15 @@ async def admin_update_order_status(order_id: str, payload: OrderStatusUpdate, a
         admin.get("vendor_business_name") or admin.get("shop_name")
         or admin.get("name") or admin.get("email") or "Slangcart"
     )
-    await db.orders.update_one({"id": order_id}, {"$set": {"status": payload.status}})
+    if payload.status == "cancelled":
+        # Atomic: of two simultaneous cancels only one sees "not cancelled yet";
+        # the other is treated as a re-save, so nothing below runs twice.
+        _c = await db.orders.update_one({"id": order_id, "status": {"$ne": "cancelled"}},
+                                        {"$set": {"status": "cancelled"}})
+        if _c.modified_count == 0:
+            prev_status = "cancelled"
+    else:
+        await db.orders.update_one({"id": order_id}, {"$set": {"status": payload.status}})
     # Jun 2026 — append to the tracking timeline the buyer sees. Only real
     # transitions are recorded, so re-saving the same status is a no-op.
     if payload.status != prev_status:
@@ -6578,7 +6586,16 @@ async def admin_update_order_status(order_id: str, payload: OrderStatusUpdate, a
         # Wallet-paid orders: credit the wallet back.
         # COD orders: no actual cash was held in wallet, so we DO NOT credit
         # the wallet — just mark the order cancelled.
-        if paid_via == "wallet":
+        # Dec 2026 — one refund per order, ever (also if it is re-opened and
+        # cancelled again): claim the refund atomically before crediting.
+        _rc = await db.orders.update_one(
+            {"id": order_id, "cancel_refunded": {"$ne": True}},
+            {"$set": {"cancel_refunded": True, "cancel_refunded_at": now_utc().isoformat()}},
+        )
+        first_refund = _rc.modified_count == 1
+        if not first_refund:
+            logger.warning(f"order {order_id}: cancel refund already paid — skipped")
+        if first_refund and paid_via == "wallet":
             refund_amt = round(max(0.0, order_total - cashback_netted_off_refund), 2)
             if refund_amt > 0:
                 await db.users.update_one({"id": order["user_id"]}, {"$inc": {"wallet_balance": refund_amt}})
@@ -6598,7 +6615,7 @@ async def admin_update_order_status(order_id: str, payload: OrderStatusUpdate, a
                 "cashback_recovered": cashback_netted_off_refund,
                 "created_at": now_utc().isoformat(),
             })
-        elif paid_via in ("wallet_cod", "online", "wallet_online"):
+        elif first_refund and paid_via in ("wallet_cod", "online", "wallet_online"):
             # Jun 2026 — refund exactly what was actually collected up-front:
             # the wallet slice plus any Razorpay-captured amount.  Online money
             # is returned as wallet credit (instant, no gateway round-trip).
@@ -8233,6 +8250,11 @@ async def admin_list_changes(_: Dict[str, Any] = Depends(require_admin_not_finan
 
 @app.on_event("startup")
 async def on_startup():
+    try:  # Dec 2026 — old factory green → Slangcart Green + White (only untouched palettes)
+        from core.festival_themes import migrate_factory_palette
+        await migrate_factory_palette()
+    except Exception as _pm_err:  # never block startup
+        logger.warning(f"palette migration skipped: {_pm_err}")
     # ---------- Critical unique-constraint indexes only (fast — kept sync) ----------
     # Only the indexes that PREVENT corrupt writes (unique constraints) run
     # synchronously. Everything else — perf indexes, partial unique indexes,
@@ -9797,6 +9819,91 @@ async def vendor_my_products(
         "offset": offset,
         "has_more": (offset + len(items)) < total,
     }
+
+
+_POS_SEP = r"[\s\-_/.:]*"
+_POS_FIELDS = [("sku", "SKU"), ("barcode", "Barcode"), ("product_code", "Code"),
+               ("serial_number", "Serial"), ("imei_1", "IMEI-1"), ("imei_2", "IMEI-2")]
+
+
+def _pos_ident_regex(q: str) -> Optional[str]:
+    """'slc 14565-bafae1' → s[sep]*l[sep]*c…  so separators never matter."""
+    core = re.sub(r"[\s\-_/.:]", "", q)
+    if not core:
+        return None
+    return _POS_SEP.join(re.escape(c) for c in core[:64])
+
+
+def _pos_norm(v: Any) -> str:
+    return re.sub(r"[\s\-_/.:]", "", str(v or "")).lower()
+
+
+@api_router.get("/vendor/me/pos/search")
+async def vendor_pos_search(q: str = "", limit: int = 30, vendor: Dict[str, Any] = Depends(require_vendor)):
+    """Cloud POS search — Dec 2026 (BUG-001).
+
+    Server-side, so results never depend on how much of the catalogue the
+    phone has downloaded yet. Matches (case-insensitive):
+      • product name — every word must appear, in any order (partial words OK)
+      • brand
+      • SKU / barcode / product code / serial / IMEI — whole or partial, with
+        spaces, dashes, dots and slashes ignored; also every per-unit code.
+    Only the vendor's own products. Identical queries give identical results
+    (stable ranking + id tie-break). Never changes stock.
+    """
+    q = re.sub(r"\s+", " ", (q or "").strip())[:80]
+    limit = max(1, min(int(limit or 30), 60))
+    base: Dict[str, Any] = {"vendor_id": vendor["id"]}
+    if not q:
+        return {"items": [], "query": q}
+    words = [re.escape(w) for w in q.split(" ") if w][:8]
+    ors: List[Dict[str, Any]] = [
+        {"$and": [{"name": {"$regex": w, "$options": "i"}} for w in words]},
+        {"brand": {"$regex": re.escape(q), "$options": "i"}},
+    ]
+    ident = _pos_ident_regex(q)
+    if ident and len(_pos_norm(q)) >= 3:
+        for f, _ in _POS_FIELDS:
+            ors.append({f: {"$regex": ident, "$options": "i"}})
+        for f in ("serial_number", "imei_1", "imei_2"):
+            ors.append({f"device_units.{f}": {"$regex": ident, "$options": "i"}})
+    docs = await db.products.find(
+        {"$and": [base, {"$or": ors}]},
+        {"_id": 0, "images": 0, "image_data_url": 0, "description": 0},
+    ).sort([("name", 1), ("id", 1)]).limit(400).to_list(400)
+    nq, ql = _pos_norm(q), q.lower()
+    ranked = []
+    for d in docs:
+        hit = None
+        rank = 5
+        codes = [(d.get(f), lbl) for f, lbl in _POS_FIELDS]
+        for i, u in enumerate(d.get("device_units") or []):
+            for f, lbl in (("serial_number", "serial"), ("imei_1", "IMEI-1"), ("imei_2", "IMEI-2")):
+                codes.append(((u or {}).get(f), f"Unit {i + 1} {lbl}"))
+        for code, lbl in codes:
+            nc = _pos_norm(code)
+            if nc and nq and nc == nq:
+                hit, rank = {"code": str(code), "label": lbl, "exact": True}, 0
+                break
+            if nc and nq and len(nq) >= 3 and nq in nc and hit is None:
+                hit, rank = {"code": str(code), "label": lbl, "exact": False}, 3
+        name = (d.get("name") or "").lower()
+        if rank > 1 and name == ql:
+            rank = 1
+        elif rank > 2 and name.startswith(ql):
+            rank = 2
+        elif rank > 4 and ql in name:
+            rank = 4
+        d["pos_hit"] = hit
+        d.pop("device_units", None) if hit is None else None
+        ranked.append((rank, name, d.get("id") or "", d))
+    ranked.sort(key=lambda t: (t[0], t[1], t[2]))
+    items = [t[3] for t in ranked[:limit]]
+    for p_ in items:
+        img = p_.get("image_url") or ""
+        if isinstance(img, str) and img.startswith("data:"):
+            p_["image_url"] = f"/api/products/{p_.get('id')}/image?w=240&q=70"
+    return {"items": items, "query": q, "total_matches": len(ranked)}
 
 
 @api_router.get("/vendor/me/products/{product_id}")

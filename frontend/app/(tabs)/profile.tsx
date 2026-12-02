@@ -26,9 +26,15 @@ import { colors, radii, spacing } from "../../src/theme";
 import { ConfirmDialog } from "../../src/confirm-dialog";
 import { popup } from "../../src/popup";
 import { FINGERPRINT_ON_MESSAGE, FINGERPRINT_ON_TITLE } from "../../src/biometric-enroll-prompt";
-import { GradientCard } from "../../src/gradient-card";
+import { GlassHero, MenuRow, PremiumCard, StatusChip } from "../../src/ui/premium";
+import { useChatVerification } from "../../src/chat-verify-gate";
 import { useBackToInitialTab } from "../../src/use-double-tap-exit";
 import { notify } from "../../src/notify";
+
+const maskMobile = (p: string) => {
+  const d = String(p).replace(/\D/g, "").slice(-10);
+  return d.length === 10 ? `+91 ${d.slice(0, 2)}••••••${d.slice(-2)}` : "";
+};
 
 export default function ProfileScreen() {
   useBackToInitialTab();
@@ -42,6 +48,7 @@ export default function ProfileScreen() {
     disableBiometric,
   } = useAuth();
   const router = useRouter();
+  const chatVerify = useChatVerification();
   const [upi, setUpi] = useState("");
   const [bank, setBank] = useState("");
   const [ifsc, setIfsc] = useState("");
@@ -214,8 +221,8 @@ export default function ProfileScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    try { await refresh(); } finally { setRefreshing(false); }
-  }, [refresh]);
+    try { await Promise.all([refresh(), chatVerify.refresh()]); } finally { setRefreshing(false); }
+  }, [refresh, chatVerify]);
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -226,141 +233,73 @@ export default function ProfileScreen() {
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
         >
-          <GradientCard variant="royal" style={{ marginBottom: spacing.cardPad, padding: 24 }}>
-            <View style={{ flexDirection: "row", alignItems: "center" }}>
-              {/* Avatar: tap to view full size, long-press / camera icon to upload.
-                  When `profile_image` is set we render the actual photo; else
-                  we fall back to the first-letter circle so the layout never
-                  collapses. */}
-              {/* June 2026 — avatar UX: TAP always opens the picker (so users
-                  immediately understand they can change their photo). LONG-PRESS
-                  on an existing photo opens the full-screen preview (zoom).
-                  Previously tapping opened the preview, which made the upload
-                  affordance invisible. */}
+          {/* BUG-004 (Dec 2026) — Design C: Modern Glass & Cards, Slangcart Green + White. */}
+          <GlassHero title="" style={{ marginBottom: spacing.cardPad, paddingTop: 22 }} testID="profile-hero">
+            <View style={{ flexDirection: "row", alignItems: "center", marginTop: -10 }}>
+              {/* TAP opens the picker; LONG-PRESS an existing photo to view it full size. */}
               <View style={{ position: "relative", marginRight: 16 }}>
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={onPickAvatar}
+                <TouchableOpacity activeOpacity={0.8} onPress={onPickAvatar}
                   onLongPress={profileImage ? () => setAvatarPreviewOpen(true) : undefined}
-                  style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: "rgba(255,255,255,0.2)", alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "rgba(255,255,255,0.4)", overflow: "hidden" }}
-                  testID="profile-avatar"
-                >
+                  style={styles.avatar} testID="profile-avatar">
                   {avatarUploading ? (
-                    <ActivityIndicator color="#fff" />
+                    <ActivityIndicator color={colors.primaryFg} />
                   ) : profileImage ? (
                     <Image source={{ uri: profileImage }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
                   ) : (
-                    <Text style={{ fontSize: 28, fontWeight: "800", color: "#fff" }}>{(user?.name || "U").charAt(0).toUpperCase()}</Text>
+                    <Text style={styles.avatarLetter}>{(user?.name || "U").charAt(0).toUpperCase()}</Text>
                   )}
                 </TouchableOpacity>
-                {/* Camera badge — pure visual cue that the avatar is editable. */}
                 {!avatarUploading ? (
-                  <View
-                    pointerEvents="none"
-                    style={{
-                      position: "absolute",
-                      right: -2, bottom: -2,
-                      width: 22, height: 22, borderRadius: 11,
-                      backgroundColor: "#FFFFFF",
-                      alignItems: "center", justifyContent: "center",
-                      borderWidth: 2, borderColor: colors.primary,
-                    }}
-                  >
-                    <Feather name="camera" size={11} color={colors.primary} />
-                  </View>
+                  <TouchableOpacity onPress={onPickAvatar} style={styles.camBadge} testID="profile-avatar-edit"
+                    accessibilityLabel={profileImage ? "Change photo" : "Add photo"}>
+                    <Feather name="camera" size={13} color={colors.primary} />
+                  </TouchableOpacity>
                 ) : null}
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 11, letterSpacing: 2, color: "rgba(255,255,255,0.7)", fontWeight: "700" }}>PROFILE</Text>
-                <Text style={{ fontSize: 22, fontWeight: "800", color: "#fff", letterSpacing: -0.5, marginTop: 4 }} numberOfLines={1}>{user?.name}</Text>
-                <Text style={{ fontSize: 12, color: "rgba(255,255,255,0.85)", marginTop: 2 }} numberOfLines={1}>{user?.email}</Text>
-                <TouchableOpacity
-                  onPress={onPickAvatar}
-                  style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8, alignSelf: "flex-start", backgroundColor: "rgba(255,255,255,0.18)", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 }}
-                  testID="profile-avatar-edit"
-                >
-                  <Feather name="camera" size={12} color="#fff" />
-                  <Text style={{ fontSize: 11, color: "#fff", fontWeight: "800", letterSpacing: 0.3 }}>
-                    {profileImage ? "CHANGE PHOTO" : "ADD PHOTO"}
-                  </Text>
-                </TouchableOpacity>
+                <Text style={styles.heroName} numberOfLines={1}>{user?.name}</Text>
+                {user?.email ? <Text style={styles.heroLine} numberOfLines={1}>{user.email}</Text> : null}
+                {(user as any)?.phone ? <Text style={styles.heroLine} testID="profile-mobile">{maskMobile((user as any).phone)}</Text> : null}
+                <View style={{ flexDirection: "row", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                  <View style={styles.heroPill} testID="profile-account-status">
+                    <Feather name={(user as any)?.phone_verified ? "check-circle" : "alert-circle"} size={11} color={colors.primaryFg} />
+                    <Text style={styles.heroPillText}>{(user as any)?.phone_verified ? "Verified account" : "Mobile not verified"}</Text>
+                  </View>
+                  {(user as any)?.is_vendor ? (
+                    <View style={styles.heroPill}><Text style={styles.heroPillText}>Vendor</Text></View>
+                  ) : null}
+                </View>
               </View>
             </View>
-            <View style={{ flexDirection: "row", marginTop: 16, gap: 8 }}>
-              {(user as any)?.is_vendor && (
-                <View style={{ backgroundColor: "rgba(255,255,255,0.18)", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, justifyContent: "center" }}>
-                  <Text style={{ fontSize: 11, fontWeight: "700", color: "#fff", letterSpacing: 0.5 }}>🛍️ VENDOR</Text>
-                </View>
-              )}
-            </View>
-          </GradientCard>
+            <TouchableOpacity onPress={() => router.push("/personal-info" as any)} style={styles.editBtn} testID="profile-edit">
+              <Feather name="edit-2" size={14} color={colors.primary} />
+              <Text style={styles.editText}>Edit Profile</Text>
+            </TouchableOpacity>
+          </GlassHero>
 
           {/* ───── ACCOUNT GROUP ───── */}
           <Text style={styles.groupLabel}>ACCOUNT</Text>
-          <View style={styles.groupCard}>
-            <TouchableOpacity onPress={() => router.push("/personal-info" as any)} style={styles.rowItem} testID="profile-personal-info-link">
-              <View style={[styles.kycDot, { backgroundColor: ((user as any)?.phone_verified && (user as any)?.kyc_status === "approved") ? colors.success : colors.warning }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.kycTitle}>Personal Information</Text>
-                <Text style={styles.kycSub}>MOBILE NUMBER · KYC VERIFICATION · ADDRESS</Text>
-              </View>
-              <Feather name="chevron-right" size={18} color={colors.textMuted} />
-            </TouchableOpacity>
-            <View style={styles.rowDivider} />
-            <TouchableOpacity onPress={() => router.push("/secure-verification" as any)} style={styles.rowItem} testID="profile-secure-verification-link">
-              <View style={[styles.kycDot, { backgroundColor: colors.primary }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.kycTitle}>Secure Chat Verification</Text>
-                <Text style={styles.kycSub}>NUMBER · THIS DEVICE · SIM IN PHONE</Text>
-              </View>
-              <Feather name="chevron-right" size={18} color={colors.textMuted} />
-            </TouchableOpacity>
-            <View style={styles.rowDivider} />
-            <TouchableOpacity onPress={() => router.push("/tickets" as any)} style={styles.rowItem} testID="profile-tickets-link">
-              <View style={[styles.kycDot, { backgroundColor: colors.primary }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.kycTitle}>Support &amp; Help</Text>
-                <Text style={styles.kycSub}>RAISE A TICKET · MY CONVERSATIONS</Text>
-              </View>
-              <Feather name="chevron-right" size={18} color={colors.textMuted} />
-            </TouchableOpacity>
-            <View style={styles.rowDivider} />
-            <TouchableOpacity onPress={() => router.push("/account-deletion" as any)} style={styles.rowItem} testID="profile-delete-account-link">
-              <View style={[styles.kycDot, { backgroundColor: colors.error }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.kycTitle}>Delete my account</Text>
-                <Text style={styles.kycSub}>REQUEST REMOVAL · REVIEWED BY OUR TEAM</Text>
-              </View>
-              <Feather name="chevron-right" size={18} color={colors.textMuted} />
-            </TouchableOpacity>
-            <View style={styles.rowDivider} />
-            <TouchableOpacity onPress={() => router.push("/login-history" as any)} style={styles.rowItem} testID="profile-login-history-link">
-              <View style={[styles.kycDot, { backgroundColor: "#8B5CF6" }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.kycTitle}>Login activity</Text>
-                <Text style={styles.kycSub}>DEVICES SIGNED IN · SIGN OTHERS OUT</Text>
-              </View>
-              <Feather name="chevron-right" size={18} color={colors.textMuted} />
-            </TouchableOpacity>
-            <View style={styles.rowDivider} />
-            <TouchableOpacity onPress={() => router.push("/notification-settings" as any)} style={styles.rowItem} testID="profile-notifications-link">
-              <View style={[styles.kycDot, { backgroundColor: "#F59E0B" }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.kycTitle}>Notifications</Text>
-                <Text style={styles.kycSub}>ORDERS · CHATS · OFFERS</Text>
-              </View>
-              <Feather name="chevron-right" size={18} color={colors.textMuted} />
-            </TouchableOpacity>
-            <View style={styles.rowDivider} />
-            <TouchableOpacity onPress={() => router.push("/more" as any)} style={styles.rowItem} testID="profile-more-link">
-              <View style={[styles.kycDot, { backgroundColor: colors.textMuted }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.kycTitle}>More</Text>
-                <Text style={styles.kycSub}>ABOUT · CONTACT · LEGAL &amp; POLICIES</Text>
-              </View>
-              <Feather name="chevron-right" size={18} color={colors.textMuted} />
-            </TouchableOpacity>
-          </View>
+          <PremiumCard style={{ padding: 0, overflow: "hidden" }}>
+            <MenuRow icon="user" title="Personal Information" subtitle="Mobile Number · KYC Verification · Address"
+              onPress={() => router.push("/personal-info" as any)} testID="profile-personal-info-link"
+              right={<StatusChip state={((user as any)?.phone_verified && (user as any)?.kyc_status === "approved") ? "done" : "needed"} />} />
+            <MenuRow icon="shield" title="Secure Chat Verification" subtitle="Number · This Device · SIM in Phone"
+              onPress={() => router.push("/secure-verification" as any)} testID="profile-secure-verification-link"
+              right={chatVerify.state ? (
+                <StatusChip testID="profile-secure-status"
+                  state={chatVerify.state.communication_allowed && chatVerify.state.missing.length === 0 ? "done" : chatVerify.state.enforced ? "needed" : chatVerify.state.missing.length ? "needed" : "done"} />
+              ) : null} />
+            <MenuRow icon="life-buoy" title="Support & Help" subtitle="Raise a Ticket · My Conversations"
+              onPress={() => router.push("/tickets" as any)} testID="profile-tickets-link" />
+            <MenuRow icon="trash-2" tint={colors.error} title="Delete My Account" subtitle="Request Removal · Reviewed by Our Team"
+              onPress={() => router.push("/account-deletion" as any)} testID="profile-delete-account-link" />
+            <MenuRow icon="monitor" title="Login Activity" subtitle="Devices Signed In · Sign Others Out"
+              onPress={() => router.push("/login-history" as any)} testID="profile-login-history-link" />
+            <MenuRow icon="bell" title="Notifications" subtitle="Orders · Chats · Offers"
+              onPress={() => router.push("/notification-settings" as any)} testID="profile-notifications-link" />
+            <MenuRow icon="more-horizontal" title="More" subtitle="About · Contact · Legal & Policies" last
+              onPress={() => router.push("/more" as any)} testID="profile-more-link" />
+          </PremiumCard>
 
           {/* ───── SELL ON SLANGCART GROUP ─────
               Sep-2026 — an APPROVED delivery partner is a rider, not a
@@ -702,6 +641,19 @@ const styles = StyleSheet.create({
   kycCard: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, marginBottom: 28 },
   // ─── Phase 2B UX polish: grouped settings list ───
   // Section labels above logical groups (ACCOUNT, SELL ON SLANGCART).
+  avatar: { width: 76, height: 76, borderRadius: 38, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center",
+    justifyContent: "center", borderWidth: 2, borderColor: "rgba(255,255,255,0.45)", overflow: "hidden" },
+  avatarLetter: { fontSize: 30, fontWeight: "800", color: colors.primaryFg },
+  camBadge: { position: "absolute", right: -4, bottom: -4, width: 30, height: 30, borderRadius: 15, backgroundColor: colors.surface,
+    alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: colors.primary },
+  heroName: { fontSize: 21, fontWeight: "800", color: colors.primaryFg, letterSpacing: -0.4 },
+  heroLine: { fontSize: 12.5, color: "rgba(255,255,255,0.88)", marginTop: 2 },
+  heroPill: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(255,255,255,0.18)",
+    borderWidth: 1, borderColor: "rgba(255,255,255,0.25)", paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999 },
+  heroPillText: { fontSize: 11, fontWeight: "800", color: colors.primaryFg },
+  editBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 16, minHeight: 44,
+    borderRadius: 14, backgroundColor: colors.surface },
+  editText: { fontSize: 14, fontWeight: "800", color: colors.primary },
   groupLabel: { fontSize: 11, letterSpacing: 2, color: colors.textMuted, fontWeight: "700", marginTop: spacing.sectionGap, marginBottom: 10, paddingHorizontal: 4 },
   // Group container: white card holding several rows separated by hairlines.
   // Replaces the previous pattern where each row was its own card with

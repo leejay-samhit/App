@@ -15,8 +15,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
-  Platform, Linking, RefreshControl, TextInput,
+  Platform, Linking, RefreshControl,
 } from "react-native";
+import { GlassHero, PremiumCard, PrimaryButton, StatusChip, StepProgress, StepState } from "../src/ui/premium";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -75,8 +76,9 @@ export default function SecureVerification() {
   const [sims, setSims] = useState<SimSub[]>([]);
   const [picked, setPicked] = useState<SimSub | null>(null);
   const [challenge, setChallenge] = useState<{ id: string; send_to: string; message: string } | null>(null);
-  const [phase, setPhase] = useState<"idle" | "sending" | "waiting" | "confirming" | "timeout" | "failed" | "done">("idle");
-  const [manualCode, setManualCode] = useState("");
+  // BUG-002 (Dec 2026): no manual code entry — a failed or late SMS only
+  // ever offers "Try again", and success is only what the server confirms.
+  const [phase, setPhase] = useState<"idle" | "sending" | "waiting" | "confirming" | "failed" | "done">("idle");
   const poll = useRef<ReturnType<typeof setInterval> | null>(null);
   const waitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoId = useRef<string | null>(null);
@@ -149,15 +151,12 @@ export default function SecureVerification() {
     try {
       const reading = await readSimsForServer();      // re-read the SIMs NOW, on this phone
       await api.post("/sim-binding/auto-confirm", { challenge_id: id, code, reading });
-      autoId.current = null; setManualCode("");
+      autoId.current = null;
       setPhase("done");
       await load();
     } catch (e: any) {
-      const c = e?.response?.data?.detail?.code;
       setMsg(formatApiError(e));
-      // A wrong typed code can be retyped; anything else needs a fresh start.
-      if (c === "invalid_code" && !/Too many/.test(formatApiError(e))) setPhase("timeout");
-      else { autoId.current = null; setPhase("failed"); await load(); }
+      autoId.current = null; setPhase("failed"); await load();
     }
   };
 
@@ -165,7 +164,10 @@ export default function SecureVerification() {
     const sub = onSmsRetrieved((r) => {
       if (!autoId.current) return;
       if (r.status === "ok" && r.code) submitCode(r.code);
-      else { stop(); setPhase("timeout"); }
+      else {
+        stop(); autoId.current = null; setPhase("failed");
+        setMsg(r.status === "timeout" ? "The verification SMS didn't arrive in time." : "The verification SMS couldn't be read on this phone.");
+      }
     });
     return () => sub.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -176,16 +178,22 @@ export default function SecureVerification() {
     if (busy || phase === "sending" || phase === "waiting" || phase === "confirming") return;
     const hash = getAppHash();
     if (!hash) return start();                          // cannot compute the hash → Messages fallback
-    setBusy(true); setMsg(""); setManualCode(""); setPhase("sending");
+    setBusy(true); setMsg(""); setPhase("sending");
     try {
       const listening = await startSmsRetriever();      // listen BEFORE the code is sent
       const reading = await readSimsForServer();
       const { data } = await api.post<any>("/sim-binding/auto-start", { sim: picked, reading, app_hash: hash });
       autoId.current = data.challenge_id;
       stop();
-      if (!listening) { setPhase("timeout"); return; }  // Play services unavailable → type the code
+      if (!listening) {                                 // Play services refused — nothing can be read
+        autoId.current = null; setPhase("failed");
+        setMsg("Automatic SMS reading isn't available on this phone. Update Google Play services, then try again.");
+        return;
+      }
       setPhase("waiting");
-      waitTimer.current = setTimeout(() => { if (autoId.current) setPhase("timeout"); }, 120000);
+      waitTimer.current = setTimeout(() => {
+        if (autoId.current) { stopSmsRetriever(); autoId.current = null; setPhase("failed"); setMsg("The verification SMS didn't arrive in time."); }
+      }, 120000);
     } catch (e) {
       stopSmsRetriever();
       autoId.current = null;
@@ -222,21 +230,36 @@ export default function SecureVerification() {
   const nativeOk = Platform.OS === "android" && isNativeAvailable();
   const s = st?.stages;
 
-  const Step = ({ n, title, ok, required, children, testID }: any) => (
-    <View style={styles.card} testID={testID}>
+  const Step = ({ n, title, icon, desc, state, children, testID }: {
+    n: number; title: string; icon: any; desc: string; state: StepState; children?: React.ReactNode; testID: string;
+  }) => (
+    <PremiumCard testID={testID} style={{ gap: 12 }}>
       <View style={styles.stepHead}>
-        <View style={[styles.badge, { backgroundColor: ok ? colors.success : colors.surfaceMuted }]}>
-          {ok ? <Feather name="check" size={14} color={colors.primaryFg} />
-            : <Text style={styles.badgeText}>{n}</Text>}
+        <View style={[styles.stepIcon, state === "done" && { backgroundColor: colors.success }]}>
+          {state === "done" ? <Feather name="check" size={18} color={colors.primaryFg} />
+            : <Feather name={icon} size={18} color={colors.primary} />}
         </View>
-        <Text style={styles.stepTitle}>{title}</Text>
-        <Text style={[styles.pill, { color: ok ? colors.success : colors.textMuted }]}>
-          {ok ? "Done" : required ? "Needed" : "Not required now"}
-        </Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.stepNo}>STEP {n}</Text>
+          <Text style={styles.stepTitle}>{title}</Text>
+        </View>
+        <StatusChip state={state} testID={`${testID}-state`} />
       </View>
+      <Text style={styles.body2}>{desc}</Text>
       {children}
-    </View>
+    </PremiumCard>
   );
+
+  const numberOk = !!(s && (s.otply.verified || s.number.verified));
+  const simState: StepState = !s ? "needed" : s.sim.bound ? "done" : !s.sim.required ? "off"
+    : phase === "sending" || phase === "confirming" ? "progress" : phase === "waiting" ? "waiting"
+    : phase === "failed" ? "retry" : "needed";
+  // Only the steps Slangcart currently requires count towards progress.
+  const reqSteps = s ? [true, s.device.required, s.sim.required] : [true, true, true];
+  const doneSteps = s ? [numberOk, s.device.bound, s.sim.bound] : [false, false, false];
+  const totalCount = reqSteps.filter(Boolean).length;
+  const doneCount = reqSteps.filter((r, i) => r && doneSteps[i]).length;
+  const allDone = !!(st && s && st.communication_allowed && numberOk && (s.device.bound || !s.device.required) && (s.sim.bound || !s.sim.required));
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
@@ -253,41 +276,46 @@ export default function SecureVerification() {
       ) : (
         <ScrollView contentContainerStyle={styles.body}
           refreshControl={<RefreshControl refreshing={false} onRefresh={load} />}>
-          <View style={[styles.banner, { borderColor: st.communication_allowed ? colors.success : colors.warning }]}
-            testID="secure-verify-summary">
-            <Feather name={st.communication_allowed ? "shield" : "alert-triangle"} size={18}
-              color={st.communication_allowed ? colors.success : colors.warning} />
-            <Text style={styles.bannerText}>
-              {st.communication_allowed
-                ? "Chat is open on this phone."
-                : "Chat is paused on this phone until the steps below are done. Shopping, wallet and orders work as usual."}
-            </Text>
-          </View>
+          <GlassHero icon="shield" title="Secure your Chat"
+            subtitle="Quick security checks keep chats safe from fake accounts."
+            testID="secure-verify-hero">
+            <StepProgress done={doneCount} total={totalCount} light />
+          </GlassHero>
 
-          <Step n={1} title="Mobile number" ok={s.otply.verified || s.number.verified} required={st.enforced} testID="step-number">
-            <Text style={styles.body2}>
-              {s.number.verified ? `Verified · ${s.otply.mobile}` : "Verify your number with a WhatsApp code."}
-            </Text>
+          {allDone ? (
+            <PremiumCard testID="secure-verify-success" style={{ alignItems: "center", gap: 10 }}>
+              <View style={[styles.stepIcon, { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.success }]}>
+                <Feather name="check" size={28} color={colors.primaryFg} />
+              </View>
+              <Text style={styles.stepTitle}>Your Chat is ready.</Text>
+              <PrimaryButton label="Start chatting" icon="message-circle" onPress={() => router.replace("/(tabs)/chat" as any)}
+                testID="secure-verify-start-chat" style={{ alignSelf: "stretch" }} />
+            </PremiumCard>
+          ) : (
+            <View style={styles.info} testID="secure-verify-summary">
+              <Feather name="info" size={16} color={colors.primary} />
+              <Text style={styles.infoText}>
+                Chat is temporarily paused. Complete the verification steps below to use Chat. Shopping, Wallet and Orders continue to work.
+              </Text>
+            </View>
+          )}
+
+          <Step n={1} title="Mobile number" icon="smartphone" state={numberOk ? "done" : "needed"} testID="step-number"
+            desc={s.number.verified ? `Verified · ${s.otply.mobile}` : "Verify your number with a WhatsApp code."}>
             {!s.number.verified ? (
-              <TouchableOpacity style={styles.btn} onPress={() => router.push("/personal-info" as any)} testID="step-number-go">
-                <Text style={styles.btnText}>Verify number</Text>
-              </TouchableOpacity>
+              <PrimaryButton label="Verify number" onPress={() => router.push("/personal-info" as any)} testID="step-number-go" />
             ) : null}
           </Step>
 
-          <Step n={2} title="This device" ok={s.device.bound} required={s.device.required} testID="step-device">
-            <Text style={styles.body2}>
-              {s.device.bound ? "This phone is authorised for your account."
-                : "Authorise this phone. Each phone you use is checked on its own."}
-            </Text>
+          <Step n={2} title="This device" icon="cpu" state={s.device.bound ? "done" : s.device.required ? "needed" : "off"} testID="step-device"
+            desc={s.device.bound ? "This phone is authorised for your account." : "Authorise this phone. Each phone you use is checked on its own."}>
             {!s.device.bound ? (
-              <TouchableOpacity style={styles.btn} onPress={authorise} disabled={busy} testID="step-device-go">
-                {busy ? <ActivityIndicator color={colors.primary} /> : <Text style={styles.btnText}>Authorise this device</Text>}
-              </TouchableOpacity>
+              <PrimaryButton label="Authorise this device" onPress={authorise} busy={busy} disabled={!numberOk} testID="step-device-go" />
             ) : null}
           </Step>
 
-          <Step n={3} title="SIM in this phone" ok={s.sim.bound} required={s.sim.required} testID="step-sim">
+          <Step n={3} title="SIM in this phone" icon="radio" state={simState} testID="step-sim"
+            desc="We text a one-time code to your registered number and Slangcart reads it automatically on this phone — no typing.">
             {s.sim.bound ? (
               <Text style={styles.body2} testID="step-sim-done">
                 {phase === "done" ? "Verification successful. " : ""}Confirmed on SIM {(s.sim.slot_index ?? 0) + 1}{s.sim.carrier ? ` · ${s.sim.carrier}` : ""}.
@@ -305,10 +333,15 @@ export default function SecureVerification() {
               <Text style={styles.body2}>Authorise this device first.</Text>
             ) : perm !== "granted" ? (
               <>
-                <Text style={styles.body2}>
-                  To see SIM 1 / SIM 2, Slangcart needs the Phone permission. We only check which SIMs are
-                  active — never your calls, messages or phone identifiers.
-                </Text>
+                <View style={styles.permBox} testID="step-sim-permission-info">
+                  <Text style={styles.permTitle}>Why Slangcart asks for the Phone permission</Text>
+                  <Text style={styles.small}>
+                    • Used to: list the SIMs active in this phone (SIM 1 / SIM 2, carrier) and keep a one-way
+                    fingerprint of the SIM you choose, so we notice if it&apos;s swapped.{"\n"}
+                    • Never used to: read your calls, call log, contacts or SMS inbox, or make calls.{"\n"}
+                    • You can refuse — shopping, wallet and orders keep working; only Chat stays paused.
+                  </Text>
+                </View>
                 {perm === "blocked" ? (
                   <TouchableOpacity style={styles.btn} onPress={() => Linking.openSettings()} testID="step-sim-settings">
                     <Text style={styles.btnText}>Open app settings</Text>
@@ -342,7 +375,7 @@ export default function SecureVerification() {
                     {phase === "idle" || phase === "done" || phase === "failed" ? (
                       <>
                         {phase === "failed" ? (
-                          <Text style={styles.warn} testID="step-sim-failed">Verification failed. Please try again.</Text>
+                          <Text style={styles.warn} testID="step-sim-failed">Verification failed{msg ? `: ${msg}` : "."} Please try again.</Text>
                         ) : null}
                         {!isRetrieverAvailable() ? (
                           <Text style={styles.small}>
@@ -357,23 +390,6 @@ export default function SecureVerification() {
                             : <Text style={styles.btnSolidText}>{phase === "failed" ? "Try again" : "Verify mobile"}</Text>}
                         </TouchableOpacity>
                       </>
-                    ) : phase === "timeout" ? (
-                      <View style={styles.wait} testID="step-sim-timeout">
-                        <Text style={styles.body2}>
-                          The code didn&apos;t arrive automatically. If you received it, enter it below, or try again.
-                        </Text>
-                        <TextInput value={manualCode} onChangeText={(t) => setManualCode(t.replace(/\D/g, "").slice(0, 6))}
-                          keyboardType="number-pad" maxLength={6} placeholder="6-digit code"
-                          placeholderTextColor={colors.textMuted} style={styles.codeInput}
-                          autoComplete="sms-otp" textContentType="oneTimeCode" testID="step-sim-code" />
-                        <TouchableOpacity style={[styles.btnSolid, manualCode.length !== 6 && { opacity: 0.6 }]}
-                          disabled={manualCode.length !== 6} onPress={() => submitCode(manualCode)} testID="step-sim-code-go">
-                          <Text style={styles.btnSolidText}>Confirm code</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity style={styles.btn} onPress={startAuto} disabled={busy} testID="step-sim-retry">
-                          <Text style={styles.btnText}>Send a new code</Text>
-                        </TouchableOpacity>
-                      </View>
                     ) : (
                       <View style={styles.wait} testID="step-sim-progress">
                         <ActivityIndicator color={colors.primary} />
@@ -396,7 +412,7 @@ export default function SecureVerification() {
             )}
           </Step>
 
-          {msg ? <Text style={styles.error} testID="secure-verify-error">{msg}</Text> : null}
+          {msg && phase !== "failed" ? <Text style={styles.error} testID="secure-verify-error">{msg}</Text> : null}
         </ScrollView>
       )}
     </SafeAreaView>
@@ -409,7 +425,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   backBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   headerTitle: { fontSize: 17, fontWeight: "800", color: colors.textMain },
-  body: { padding: spacing.md, gap: 12, paddingBottom: 40 },
+  body: { padding: spacing.md, gap: 14, paddingBottom: 40 },
   banner: { flexDirection: "row", gap: 10, alignItems: "center", padding: 14,
     borderRadius: radii.card, borderWidth: 1.5, backgroundColor: colors.surface },
   bannerText: { flex: 1, fontSize: 13, color: colors.textMain, lineHeight: 18 },
@@ -427,8 +443,12 @@ const styles = StyleSheet.create({
   btn: { minHeight: 46, borderRadius: radii.button, borderWidth: 1.5, borderColor: colors.primary,
     alignItems: "center", justifyContent: "center" },
   btnText: { fontSize: 14, fontWeight: "800", color: colors.primary },
-  codeInput: { minHeight: 48, borderRadius: radii.button, borderWidth: 1, borderColor: colors.border,
-    paddingHorizontal: 14, fontSize: 18, letterSpacing: 4, color: colors.textMain, backgroundColor: colors.surface },
+  stepIcon: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand100 },
+  stepNo: { fontSize: 10.5, fontWeight: "800", letterSpacing: 1.2, color: colors.textMuted },
+  info: { flexDirection: "row", gap: 10, alignItems: "flex-start", padding: 14, borderRadius: 16, backgroundColor: colors.brand100 },
+  infoText: { flex: 1, fontSize: 13, color: colors.textMain, lineHeight: 19 },
+  permBox: { padding: 12, borderRadius: 14, backgroundColor: colors.surfaceMuted, gap: 6 },
+  permTitle: { fontSize: 13, fontWeight: "800", color: colors.textMain },
   btnSolid: { minHeight: 48, borderRadius: radii.button, backgroundColor: colors.primary,
     alignItems: "center", justifyContent: "center" },
   btnSolidText: { fontSize: 15, fontWeight: "800", color: colors.primaryFg },

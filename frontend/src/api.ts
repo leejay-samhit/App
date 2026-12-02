@@ -204,7 +204,11 @@ api.interceptors.response.use(
     // Jun-2027 — chat is paused until SIM/Device Binding is done. Send the
     // customer to the screen that explains why and fixes it (once at a time).
     if (status === 403 && detail && typeof detail === "object" && detail.code === "comm_verification_required") {
-      if (!_gateRedirecting) {
+      // Dec 2026 — background READS (Friends list, chat socket ticket) never
+      // yank the user away; the Friends tab shows its own guidance card.
+      const isRead = (original?.method || "get").toLowerCase() === "get"
+        || String(original?.url || "").includes("/chat/ws-ticket");
+      if (!isRead && !_gateRedirecting) {
         _gateRedirecting = true;
         setTimeout(() => { _gateRedirecting = false; }, 3000);
         try { router.push("/secure-verification" as any); } catch { /* not mounted yet */ }

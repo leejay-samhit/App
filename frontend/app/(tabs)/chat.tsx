@@ -16,6 +16,7 @@ import { useChatSocket } from "../../src/use-chat-socket";
 import { useChatSettings } from "../../src/chat-settings";
 import { ChatLockGate } from "../../src/chat-lock-gate";
 import { useBackToInitialTab } from "../../src/use-double-tap-exit";
+import { ChatVerifyGate, useChatVerification } from "../../src/chat-verify-gate";
 
 type UserBrief = { id: string; name: string; referral_code: string; avatar?: string; profile_image?: string | null; is_vendor?: boolean; is_service_provider?: boolean; is_delivery_partner?: boolean };
 type Thread = { id: string; other: UserBrief; is_delivery_partner?: boolean; is_announcement?: boolean; unread_count: number; last_message: any; last_message_at?: string };
@@ -53,8 +54,11 @@ export default function ChatListScreen() {
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [requestMessage, setRequestMessage] = useState("");
   const [activeTab, setActiveTab] = useState<Tab>("all");
+  // BUG-003 — the real server verification state, re-read every time Friends opens.
+  const verify = useChatVerification();
 
   const load = useCallback(async () => {
+    if (verify.blocked) { setLoading(false); setRefreshing(false); return; }
     try {
       const [tRes, rRes] = await Promise.all([
         api.get<{ threads: Thread[] }>("/chat/threads"),
@@ -64,9 +68,10 @@ export default function ChatListScreen() {
       setRequests({ incoming: rRes.data?.incoming || [], outgoing: rRes.data?.outgoing || [] });
     } catch (e) { /* ignore on focus refresh */ }
     finally { setLoading(false); setRefreshing(false); }
-  }, []);
+  }, [verify.blocked]);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => { verify.refresh(); load(); }, [load, verify.refresh]));
+
 
   // Realtime: refresh thread list on any chat event
   useChatSocket((ev) => {
@@ -158,6 +163,16 @@ export default function ChatListScreen() {
     try { await api.post(`/chat/request/${req.id}/reject`); load(); }
     catch (e) { setSearchError(formatApiError(e)); }
   };
+
+  if (verify.blocked && verify.state) {
+    return (
+      <ChatTabGate>
+        <SafeAreaView style={styles.safe} edges={["top"]}>
+          <ChatVerifyGate state={verify.state} onRefresh={verify.refresh} />
+        </SafeAreaView>
+      </ChatTabGate>
+    );
+  }
 
   return (
     <ChatTabGate>
