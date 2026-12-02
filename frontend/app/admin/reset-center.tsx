@@ -203,7 +203,7 @@ export default function AdminResetCenter() {
     notify(
       mode === "app" ? "Reset app to zero?" : accountMode === "delete" ? "Delete this account?" : mode === "vendor" ? "Clear this shop?" : "Clear this account's data?",
       mode === "app"
-        ? "Every record in every table is deleted. Only your settings, branding and this super-admin login survive. This cannot be undone."
+        ? "Every record in every table is deleted. Kept: your settings, branding, this super-admin login, the latest service and shop categories (with their icons and images) and your published legal pages. This cannot be undone."
         : `All data linked to ${who} is deleted${accountMode === "delete" ? ", and the login is removed" : ""}. This cannot be undone.`,
       [
         { text: "Cancel", style: "cancel" },
@@ -290,8 +290,9 @@ export default function AdminResetCenter() {
             <Text style={[s.step, { color: "#B3261E" }]}>DANGER · WHOLE APP</Text>
             <Text style={s.body}>
               Clears every table in the database — users, products, orders, invoices,
-              chat, services, wallets and ledgers. Your settings, branding and this
-              super-admin login are kept so you can log back in.
+              chat, services, wallets and ledgers. Kept: your settings, branding, this
+              super-admin login, the latest service and shop categories (with their
+              icons and images) and your published legal pages.
             </Text>
           </View>
         )}

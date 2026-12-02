@@ -101,7 +101,8 @@ def test_2_shop_catalogue_reset_keeps_images_and_operations():
     assert r.status_code == 200, r.text
     assert r.json()["images_intact"] is True
     after = counts()
-    assert after["products"] == 0 and after["shop_categories"] == 0
+    assert after["products"] == 0
+    assert after["shop_categories"] == S["before"]["shop_categories"]   # WEB-V2-003: categories survive
     for c in ("users", "orders", "transactions", "cart_items", "tickets", "wallet_topups", "image_library", "image_assets", "product_image_files"):
         assert after[c] == S["before"][c], c
     print("catalogue reset:", r.json()["summary"])

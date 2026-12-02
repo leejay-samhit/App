@@ -40,6 +40,26 @@ PAGE_BIG = 100
 QUERY_MS = 30_000
 STALE_AFTER = 120.0
 
+# WEB-V2-003 (Dec 2026) — admin-managed categories and published legal pages
+# are NEVER cleared by any reset (whole-app, shop catalogue or one account);
+# nothing is re-seeded over them. The photo files those categories point at
+# are kept too, so their icons/images still load after the reset.
+CATEGORY_LEGAL_KEEP = ["service_categories", "service_subcategories", "shop_categories", "legal_pages"]
+
+
+async def category_image_keys() -> List[str]:
+    """Storage keys (/api/img/<key>) used by service/shop categories."""
+    keys = set()
+    for coll, fields in (("service_categories", ("icon_url", "banner_url")),
+                         ("service_subcategories", ("icon_url", "image_url")),
+                         ("shop_categories", ("image_url", "icon_url", "banner_url"))):
+        async for d in db[coll].find({}, {"_id": 0, **{f: 1 for f in fields}}):
+            for f in fields:
+                v = str(d.get(f) or "")
+                if v.startswith("/api/img/"):
+                    keys.add(v.split("?", 1)[0].rsplit("/", 1)[-1])
+    return sorted(keys)
+
 _tasks: Dict[str, asyncio.Task] = {}
 # Optional hook the server registers to finish the job (zero the admin's wallet, audit log…).
 finalizers: List[Callable[[Dict[str, Any]], Awaitable[None]]] = []
@@ -50,6 +70,11 @@ def _q(job: Dict[str, Any], coll: str) -> Dict[str, Any]:
         return {"id": {"$ne": job["keep_user_id"]}}
     if coll == "app_state":       # job locks live here and must survive their own reset
         return {"_id": {"$not": {"$regex": "^lease:"}}}
+    keep = job.get("keep_image_keys") or []
+    if keep and coll == "product_image_files":
+        return {"_id": {"$nin": keep}}
+    if keep and coll == "image_library":
+        return {"key": {"$nin": keep}}
     return {}
 
 
@@ -115,6 +140,7 @@ async def running_job() -> Optional[Dict[str, Any]]:
 async def start(*, actor: Dict[str, Any], keep_user_id: str, keep_collections: List[str], meta: Dict[str, Any]) -> Dict[str, Any]:
     if await running_job():
         raise RuntimeError("A whole app reset is already running")
+    keep_collections = sorted(set(keep_collections) | set(CATEGORY_LEGAL_KEEP))
     names = sorted(c for c in await db.list_collection_names()
                    if c not in set(keep_collections) and not c.startswith("system."))
     # Users last: if anything fails part-way the logins still work for a retry.
@@ -123,7 +149,8 @@ async def start(*, actor: Dict[str, Any], keep_user_id: str, keep_collections: L
     job = {"id": str(uuid.uuid4()), "kind": "whole_app", "status": "running", "started_at": now, "heartbeat": now,
            "by": actor.get("id"), "by_email": actor.get("email"), "keep_user_id": keep_user_id,
            "kept_collections": sorted(keep_collections), "order": names, "current": None, "retries": 0,
-           "resumes": 0, "errors": [], "last_error": None, "verification": None, "stage": "discovering", **meta}
+           "resumes": 0, "errors": [], "last_error": None, "verification": None, "stage": "discovering",
+           "keep_image_keys": await category_image_keys(), **meta}
     cols: Dict[str, Dict[str, int]] = {}
     for c in names:
         try:

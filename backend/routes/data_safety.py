@@ -31,8 +31,9 @@ log = logging.getLogger("data_safety")
 SUPER = require_admin_role("super_admin")
 
 # What Shop Catalogue Reset clears (whole collections) …
+# WEB-V2-003 — shop categories are admin-managed and survive this reset.
 CATALOGUE_COLLECTIONS = [
-    "products", "shop_categories", "products_master_cache", "product_import_records",
+    "products", "products_master_cache", "product_import_records",
     "catalogue_versions", "catalogue_staging", "catalogue_upload_chunks", "catalogue_import_jobs",
     "product_image_flags",
 ]
@@ -172,7 +173,8 @@ async def _catalogue_preview() -> Dict[str, Any]:
     from routes.backup import safe_count
     delete = {c: await safe_count(c) for c in CATALOGUE_COLLECTIONS}
     keep_images = {c: await safe_count(c) for c in IMAGE_COLLECTIONS}
-    keep_ops = {c: await safe_count(c) for c in ("users", "orders", "cart_items", "transactions", "wallet_topups",
+    keep_ops = {c: await safe_count(c) for c in ("shop_categories", "service_categories", "legal_pages",
+                                                  "users", "orders", "cart_items", "transactions", "wallet_topups",
                                                   "withdrawals", "tickets", "vendor_sales", "product_reviews", "stock_movements")}
     blocks = await db.shop_layout_blocks.count_documents({"product_ids.0": {"$exists": True}})
     return {"delete": delete, "layout_blocks_emptied": blocks, "keep_images": keep_images, "keep_operational": keep_ops}

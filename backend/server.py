@@ -3622,6 +3622,7 @@ async def admin_account_reset(
     protected = set(NEVER_EXPORT) | set(REFERENCE_COLLECTIONS) | {
         "settings", "branding", "audit_logs", "db_snapshots", "db_snapshot_chunks",
         "shop_categories", "shop_layout_blocks", "service_categories",
+        "service_subcategories", "legal_pages",   # WEB-V2-003
     }
     for coll in await db.list_collection_names():
         if coll in protected:
@@ -3738,6 +3739,7 @@ async def admin_wipe_all(
         "backup_file_jobs", "backup_file_chunks",  # prepared backup files (incl. photo backups) are never live data
         "reset_history", "reset_jobs",          # who reset what, when + this reset's own progress
         *REFERENCE_COLLECTIONS,                 # pincode catalogue is reference data
+        *reset_engine.CATEGORY_LEGAL_KEEP,      # WEB-V2-003: latest categories + legal pages
     }
     if await lease_holder("image_registration"):
         raise HTTPException(status_code=409, detail="Photo registration is running. Pause it in Image library first.")

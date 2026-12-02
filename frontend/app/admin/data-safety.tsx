@@ -79,7 +79,7 @@ export default function DataSafety() {
   };
 
   const doCatalogueReset = () => notify("Clear the whole shop catalogue?",
-    `${num(preview?.delete?.products)} products from every vendor and all shop categories are deleted.\n\nKept: the image library (${num(preview?.keep_images?.image_library)} photos), accounts, orders, carts, payments, wallets and support tickets.`, [
+    `${num(preview?.delete?.products)} products from every vendor are deleted.\n\nKept: the latest shop and service categories, published legal pages, the image library (${num(preview?.keep_images?.image_library)} photos), accounts, orders, carts, payments, wallets and support tickets.`, [
     { text: "Cancel", style: "cancel" },
     { text: "Clear catalogue", style: "destructive", onPress: async () => {
       setBusy(true);
