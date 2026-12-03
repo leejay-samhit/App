@@ -56,7 +56,7 @@ const REASONS: Record<string, string> = {
   number_changed: "Your mobile number changed.",
   reverify_due: "It's time for your regular re-check.",
   admin_reverify: "Support asked for a fresh check.",
-  reverify_sender_required: "Please verify again by sending an SMS from your SIM.",
+  reverify_sender_required: "We made SIM verification safer, so your earlier check was cancelled: it only showed that a code reached a phone, and codes can be forwarded. Please send one SMS from your registered SIM to verify again. Shopping, Wallet and Orders are not affected.",
 };
 
 const slotLabel = (s: SimSub) => `SIM ${s.slot_index + 1}${s.is_esim ? " (eSIM)" : ""}`;
@@ -226,14 +226,14 @@ export default function SecureVerification() {
               <PrimaryButton label="Start chatting" icon="message-circle" onPress={() => router.replace("/(tabs)/chat" as any)}
                 testID="secure-verify-start-chat" style={{ alignSelf: "stretch" }} />
             </PremiumCard>
-          ) : (
+          ) : !st.communication_allowed ? (
             <View style={styles.info} testID="secure-verify-summary">
               <Feather name="info" size={16} color={colors.primary} />
               <Text style={styles.infoText}>
                 Chat is temporarily paused. Complete the verification steps below to use Chat. Shopping, Wallet and Orders continue to work.
               </Text>
             </View>
-          )}
+          ) : null}
 
           <Step n={1} title="Mobile number" icon="smartphone" state={numberOk ? "done" : "needed"} testID="step-number"
             desc={s.number.verified ? `Verified · ${s.otply.mobile}` : "Verify your number with a WhatsApp code."}>

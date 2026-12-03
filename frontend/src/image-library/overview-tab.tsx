@@ -33,7 +33,10 @@ export function OverviewTab({ onOpenReview }: { onOpenReview: () => void }) {
   const saved = d.compression_saved_bytes || 0;
   const pct = d.original_bytes ? Math.round((saved / d.original_bytes) * 100) : 0;
   const cards: Card[] = [
-    { k: "unique", label: "Unique photos", value: num(d.unique_images), hint: "One stored file per distinct photo", icon: "image" },
+    { k: "unique", label: "Unique photos", value: num(d.unique_images), hint: `Live photos · ${num(d.all_records)} records incl. rejected/removed`, icon: "image" },
+    { k: "files", label: "Stored files", value: num(d.stored_files), hint: `${fmtBytes(d.physical_bytes)} on disk`, icon: "hard-drive" },
+    { k: "over", label: `Over ${fmtBytes(d.target_bytes)}`, value: num(d.files_over_target), hint: `${num(d.size_exceptions)} shrunk but still large (very detailed) · ${num(d.quality_exceptions)} left as-is to protect quality`, icon: "maximize-2", tone: d.files_over_target ? "#B26A00" : undefined },
+    { k: "merged", label: "Duplicates merged", value: num(d.merges_done), hint: "Undo possible for 7 days", icon: "git-merge" },
     { k: "urls", label: "Photo links", value: num(d.registered_urls), hint: "Every source link we know", icon: "link" },
     { k: "repeat", label: "Repeated links", value: num(d.repeated_urls), hint: `${num(d.repeated_url_hits)} repeats answered without downloading`, icon: "repeat" },
     { k: "dups", label: "Duplicates prevented", value: num(d.exact_duplicates_prevented), hint: "Same photo under a different link", icon: "copy" },
@@ -45,7 +48,7 @@ export function OverviewTab({ onOpenReview }: { onOpenReview: () => void }) {
     { k: "new", label: "New photos", value: num(d.new_images_processed), hint: "Processed since the library started", icon: "upload" },
     { k: "saved", label: "Compression savings", value: fmtBytes(saved), hint: pct ? `${pct}% smaller than the originals` : "Originals are kept too", icon: "minimize-2" },
     { k: "failed", label: "Failed photo links", value: num(d.failed_urls), hint: "Could not be fetched or were invalid", icon: "alert-triangle", tone: d.failed_urls ? "#B3261E" : undefined },
-    { k: "unreg", label: "Unregistered photos", value: num(d.unregistered_files), hint: `${num(d.stored_files)} stored files in total`, icon: "help-circle", tone: d.unregistered_files ? "#B26A00" : undefined },
+    { k: "unreg", label: "Unregistered photos", value: num(d.unregistered_files), hint: "Stored files without a library record", icon: "help-circle", tone: d.unregistered_files ? "#B26A00" : undefined },
     { k: "unused", label: "Not used by products", value: num(d.not_used_by_products), hint: "Registered photos no product shows", icon: "slash" },
   ];
   const reg = d.registration;

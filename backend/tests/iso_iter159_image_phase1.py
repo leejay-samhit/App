@@ -137,3 +137,43 @@ def test_broken_link_removed_only_when_confirmed():
         assert f["kind"] == "broken_link" and f["status"] == "needs_replacement"
         assert await _db[lib.AUDIT].find_one({"event": "broken_link_removed", "details.product_id": pid})
     run(go())
+
+
+def test_merge_duplicate_repoints_products_and_undo_restores():
+    from routes import image_library as R
+    A = {"id": "adm", "email": "a@t"}
+    async def go():
+        s1, s2 = photo(accent=(200, 20, 20)), photo(accent=(20, 20, 200))
+        r1 = await image_store.store_bytes(*image_store._normalise_bytes(s1)[:2], original=s1)
+        r2 = await image_store.store_bytes(*image_store._normalise_bytes(s2)[:2], original=s2)
+        k = await db[lib.LIB].find_one({"ref": r1}); d = await db[lib.LIB].find_one({"ref": r2})
+        await db[lib.LIB].update_many({"id": {"$in": [k["id"], d["id"]]}}, {"$set": {"status": "approved"}})
+        pid = "pm-" + uuid.uuid4().hex[:6]
+        await db.products.insert_one({"id": pid, "name": "Merge test", "image_url": r2, "images": [r2, r1]})
+        try:
+            await R.merge_duplicate({"keep_id": k["id"], "drop_id": d["id"]}, A)
+            assert False, "needs confirm"
+        except Exception as e:
+            assert getattr(e, "status_code", 0) == 400
+        m = await R.merge_duplicate({"keep_id": k["id"], "drop_id": d["id"], "confirm": True}, A)
+        p = await db.products.find_one({"id": pid})
+        assert p["image_url"] == r1 and p["images"] == [r1]                       # no duplicate entry
+        assert (await db[lib.LIB].find_one({"id": d["id"]}))["status"] == "trashed"
+        assert await db.product_image_files.find_one({"_id": d["key"]})          # file kept for undo
+        await R.undo_merge(m["merge_id"], A)
+        p = await db.products.find_one({"id": pid})
+        assert p["image_url"] == r2 and p["images"] == [r2, r1]
+        assert (await db[lib.LIB].find_one({"id": d["id"]}))["status"] == "approved"
+        # undo never overwrites a product edited after the merge
+        pid2 = "pm2-" + uuid.uuid4().hex[:6]
+        await db.products.insert_one({"id": pid2, "name": "Merge test 2", "image_url": r2, "images": [r2]})
+        m2 = await R.merge_duplicate({"keep_id": k["id"], "drop_id": d["id"], "confirm": True}, A)
+        await db.products.update_one({"id": pid2}, {"$set": {"images": [r1, "/api/img/new.webp"]}})
+        u = await R.undo_merge(m2["merge_id"], A)
+        assert pid2 in u["skipped_changed_since"]
+        assert (await db.products.find_one({"id": pid2}))["images"] == [r1, "/api/img/new.webp"]
+        v = await R.products_view(q="Merge test", page=1, limit=5, only="", _=A)
+        assert v["items"][0]["approved"] == 2 and not v["items"][0]["has_issue"]
+        o = await R.overview(A)
+        assert o["stored_files"] >= 2 and "files_over_target" in o and o["unique_images"] <= o["all_records"]
+    run(go())

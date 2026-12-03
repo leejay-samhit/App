@@ -364,7 +364,7 @@ async def confirm(user: Dict[str, Any], device: Dict[str, Any], challenge_id: st
     if ch.get("mode") == "mt_otp":
         # Gateway-texted code read on a phone: proves delivery, not SIM presence.
         await reject("received_code_not_sim_proof", "Please verify by sending an SMS from your SIM.")
-    if ch.get("session_id") and session_id != ch.get("session_id"):
+    if not session_id or session_id != ch.get("session_id"):
         await audit(user["id"], device["id"], "sim.confirm_rejected", "wrong_session",
                     details={"challenge_id": ch["id"]})
         raise BindingError("wrong_session", "This verification belongs to another sign-in. Start again.", 403)
@@ -571,6 +571,16 @@ async def revoke_received_code_bindings() -> int:
     await db.sms_gateway_challenges.update_many(
         {"purpose": "sim_bind", "mode": "mt_otp", "status": {"$in": ["pending", "sms_received"]}},
         {"$set": {"status": "invalidated", "last_failure": "received_code_not_sim_proof", "closed_at": now}})
+    from core.notifications import create_notification
     for uid in users:
         await audit(uid, None, "sim.invalidated", "reverify_sender_required")
+        try:
+            await create_notification(
+                uid, "security", "Please re-check your SIM",
+                "We made SIM verification stronger: it now needs one SMS sent from your registered SIM. "
+                "Your earlier check was cancelled for your safety — shopping, wallet and orders are not affected. "
+                "Tap to verify again in under a minute.",
+                extra={"action_url": "/secure-verification", "reason": "reverify_sender_required"})
+        except Exception:  # noqa: BLE001 — the notice must never block the safety fix
+            pass
     return res.modified_count

@@ -84,7 +84,16 @@ export function ChatVerifyGate({ state, onRefresh }: { state: BindingStatus; onR
           </View>
         ))}
       </PremiumCard>
-      {failed ? (
+      {failed && s.sim.last_invalid_reason === "reverify_sender_required" ? (
+        <PremiumCard testID="friends-verify-reverify-notice" style={{ gap: 6 }}>
+          <Text style={st.title}>We made SIM verification safer</Text>
+          <Text style={st.notice}>
+            Your earlier SIM check was cancelled because it only showed that a code reached a phone, and codes can be
+            forwarded. It now needs one SMS sent from the SIM with your registered number. Shopping, Wallet and Orders
+            are not affected.
+          </Text>
+        </PremiumCard>
+      ) : failed ? (
         <Text style={st.fail} testID="friends-verify-failed">The last SIM check didn&apos;t pass. Open verification to try again.</Text>
       ) : null}
       <PrimaryButton label={next ? `Complete verification · ${next.title}` : "Complete verification"} icon="arrow-right"
@@ -102,4 +111,5 @@ const st = StyleSheet.create({
   tile: { width: 34, height: 34, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand100 },
   title: { flex: 1, fontSize: 14.5, fontWeight: "700", color: colors.textMain },
   fail: { fontSize: 13, color: colors.error, fontWeight: "600" },
+  notice: { fontSize: 13, color: colors.textMuted, lineHeight: 19 },
 });

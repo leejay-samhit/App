@@ -3359,3 +3359,11 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 
 ## Dec 2026 — Image Library Phase 1 (in progress)
 - 800 px / 50 KB WebP target with gentle 640/512 px steps; originals kept; optimise-existing job (dry run default) + rollback; same-photo / possible-variant both go to manual review; broken-link job (dry run default) removes only confirmed-broken /api/img links with no restorable original, flags product for vendor Missing Photos, audits. Tests: iso_iter159 (3 passed), test_iter143 (12 passed), iso_iter145 (13 passed).
+
+## Dec 2026 — Image phase 2 + re-verify notice
+- New tabs in Admin → Image library: Products (per-product photos + status, "Needs attention" filter) and Duplicates (suggested merges; admin keeps one; 7-day undo; undo never overwrites later edits).
+- Overview now counts real stored files/bytes, files over 50 KB, shrunk/size/quality exceptions, merges.
+- Dev data: optimise job ran for real — 213 photos shrunk, 66.3 MB → 25.5 MB, 213 originals kept (restore-original per photo); 220 files still >50 KB (very detailed photos, flagged). Broken-link job ran: 0 confirmed broken.
+- Re-verify notice: notification + Chat gate card + secure-verification reason for `reverify_sender_required`.
+- SIM confirm now requires the same login session (fail closed when missing).
+- Tests: iso_iter159 (4), iso_iter160 (7), test_iter161 (17), test_iter143 (12) pass. Real Android phone test still NOT done (needs a build).

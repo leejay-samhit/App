@@ -1,0 +1,42 @@
+{
+  "summary": "Iter151: Image Library phase 2 and the retired SIM auto-read, tested on mobile web (390x844) and the public API, READ-ONLY on shared data. Backend: 17/17 new pytest tests pass. Overview has the new fields and unique_images (249) <= all_records (251). Products view supports page, issues filter, search and limit checks. Duplicates list loads (0 groups). Merge and undo validation returns 400/404/403. /sim-binding/auto-start and /auto-confirm return 410 auto_read_retired, and 401 without a token. The isolated SIM suite still passes (7). Frontend: admin login works, the six tabs scroll sideways (44px tall) and the Overview cards render. Products tab works: thumbnails, Cover label, status pill, size, search, empty state, All / Needs attention filters, and a photo tap opens the compare sheet. Duplicates shows dup-empty. Storage renders. /secure-verification for testbuyer renders with no console errors. Bug found and fixed: the Review and Library tabs shared one ImageList instance, so after visiting Library the Review tab listed all 251 photos (Approved included), and Library could open on the 'Pending review' filter. Fixed by giving each tab its own key; verified. Deprecated packages: none found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/image-library/duplicates/merge/{id}/undo", "issue": "Undo writes the saved pre-merge image_url/images back onto each product without checking for changes. Any photo edit made to those products after the merge is silently lost."},
+      {"endpoint": "GET /api/admin/image-library/duplicates", "issue": "Symmetric 'same_photo' candidates (A lists B and B lists A) would produce two groups for the same pair. There is no de-duplication of pairs. Not reproducible now because there are 0 groups."},
+      {"endpoint": "core/binding.confirm", "issue": "The session check only runs when the challenge has a session_id (`if ch.get('session_id') and ...`). A token without a 'sid' claim skips the same-session rule. Hardening idea: reject when sid is missing."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "admin/image-library.tsx Review/Library tabs", "issue": "Both tabs rendered <ImageList> at the same tree position, so React reused one instance and its status filter. Result: Review showed all statuses (251 photos incl. Approved), and Library could open stuck on 'Pending review' with 0 photos. FIXED by adding key='review' and key='library'.", "testID": "il-tab-review / il-tab-library", "priority": "HIGH (fixed)"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Image library > Overview", "issues": ["The 'Over 50 KB' card shows 220 with the hint '213 shrunk · 14 kept for quality'. In the data, 206 of the 213 shrunk files are still over 50 KB (size_exception=true; median after shrink about 100 KB, before about 295 KB). So 220 = 206 still over after shrinking + 14 quality exceptions, and the hint reads as if shrinking fixed them. Suggest using the size_exceptions field the API already returns, e.g. '206 shrunk but still over · 14 kept for quality'."]},
+      {"screen": "Secure verification", "issues": ["The banner 'Chat is temporarily paused…' shows even though binding-status says communication_allowed=true and enforce_comm=false. The copy should depend on enforcement. SIM step shows 'SIM check is not switched on' because the policy is off, so the Android-only message was not reachable on web in the current config."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter161_image_lib_phase2_sim.py", "/app/test_reports/pytest/iter161.xml"],
+  "action_items": [
+    "Overview 'Over 50 KB' hint: show size_exceptions (206 still over after shrinking) next to quality_exceptions, so the 220 figure adds up.",
+    "Undo merge: only restore product fields that still point at the keep ref (or merge the arrays), so later product photo edits are not overwritten.",
+    "Duplicates: remove repeated same_photo pairs (sort the ids into a set key).",
+    "secure-verification: show the 'Chat is temporarily paused' banner only when communication_allowed is false.",
+    "Optional hardening: in binding.confirm, require a session_id on both the challenge and the request."
+  ],
+  "critical_code_review_comments": [
+    "routes/image_library.py is 723 lines (>700). Split it, e.g. move merge/duplicates and the products view into their own module.",
+    "SIM proof chain looks right: claim_challenge excludes mt_otp and records the gateway sender; confirm checks device, session, window, mobile, verified_sender==phone and SIM fingerprint, then consumes the challenge atomically with the same guards.",
+    "products_view with only=issues scans up to 5000 products and makes 2 queries per product (N+1). It is fast now (37 products with library photos, 0.13s) but will slow down as more products move to /api/img."
+  ],
+  "updated_files": ["/app/frontend/app/admin/image-library.tsx", "/app/backend/tests/test_iter161_image_lib_phase2_sim.py"],
+  "success_rate": {"backend": "100% (17/17 + iso SIM 7/7)", "frontend": "95% (1 bug found and fixed in-session)"},
+  "seed_data_creation": "None. No merge, trash, optimize or reset was run. Only read endpoints and validation-failing POSTs with fake TEST_ ids.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "ADMIN_PASSWORD is read from the uvicorn process environ. Run the suite with ADMIN_PASSWORD and EXPO_PUBLIC_BACKEND_URL exported (the frontend .env key is EXPO_PUBLIC_BACKEND_URL, not EXPO_BACKEND_URL). The dev DB has 249 live photos, 37 products with /api/img photos, 0 duplicate groups and 0 pending reviews. SIM binding policy is disabled, so the secure-verification SIM step shows 'not switched on'.",
+  "rca_of_issue": "Review/Library state leak: in a ternary chain, <ImageList fixedStatus='pending_review'/> and <ImageList/> are the same component type at the same position, so React keeps the instance and its useState(status). useState only uses fixedStatus as the first value, so it was never re-applied. Repro: Overview > Library > choose All > Review shows 251 photos. Fix: give each tab a different key."
+}

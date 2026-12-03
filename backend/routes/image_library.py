@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+import uuid
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -75,7 +76,26 @@ async def overview(_: Dict[str, Any] = Depends(ADMIN)):
         "registration": (await _reg().status())["current"],
         "generated_at": time.time(),
     }
-    data["not_used_by_products"] = max(0, data["unique_images"] - data["images_in_use"])
+    # Dec 2026 — counts from the stored files themselves, not only library rows.
+    from core.image_store import TARGET_BYTES
+    phys = await db.product_image_files.aggregate([{"$group": {"_id": None, "n": {"$sum": 1}, "b": {"$sum": "$bytes"},
+                                                              "over": {"$sum": {"$cond": [{"$gt": ["$bytes", TARGET_BYTES]}, 1, 0]}}}}]).to_list(1)
+    ph = phys[0] if phys else {}
+    live = sum(v for k, v in by_status.items() if k not in ("rejected", "trashed", "deleted"))
+    data.update({
+        "unique_images": live,
+        "all_records": sum(by_status.values()),
+        "stored_files": ph.get("n", 0),
+        "physical_bytes": ph.get("b", 0),
+        "files_over_target": ph.get("over", 0),
+        "target_bytes": TARGET_BYTES,
+        "optimized_in_place": await db[lib.LIB].count_documents({"optimized_in_place": True}),
+        "size_exceptions": await db[lib.LIB].count_documents({"size_exception": True}),
+        "quality_exceptions": await db[lib.LIB].count_documents({"optimize_failed": True}),
+        "merges_done": await db[MERGES].count_documents({"status": "done"}),
+        "unregistered_files": max(0, ph.get("n", 0) - await db[lib.LIB].count_documents({"status": {"$ne": "deleted"}})),
+    })
+    data["not_used_by_products"] = max(0, live - data["images_in_use"])
     _OVERVIEW_CACHE.update(at=time.time(), data=data)
     return data
 
@@ -564,3 +584,156 @@ async def job_broken_links(payload: Dict[str, Any] = Body(default={}), admin: Di
         await lib.audit("broken-links-job", "broken_links_job", admin, removed=len(out["removed"]))
         _OVERVIEW_CACHE["data"] = None
     return out
+
+
+# ── Phase 2: product-wise library, duplicate merge (with undo) ─────
+
+@router.get("/admin/image-library/products")
+async def products_view(q: str = "", page: int = Query(1, ge=1, le=10000), limit: int = Query(20, ge=1, le=50),
+                        only: str = "", _: Dict[str, Any] = Depends(ADMIN)):
+    """Products with their photos, each photo with its library status.
+    only=issues → products showing a photo that is not approved / missing."""
+    query: Dict[str, Any] = {"$or": [{"image_url": {"$regex": "^/api/img/"}}, {"images": {"$regex": "^/api/img/"}}]}
+    if q.strip():
+        s = re.escape(q.strip()[:80])
+        query = {"$and": [query, {"$or": [{"name": {"$regex": s, "$options": "i"}}, {"id": q.strip()},
+                                          {"catalogue_id": q.strip()}, {"vendor_id": q.strip()}]}]}
+    out, skip, scanned = [], (page - 1) * limit, 0
+    cur = db.products.find(query, {"_id": 0, "id": 1, "name": 1, "category": 1, "vendor_id": 1, "image_url": 1, "images": 1}) \
+        .sort("name", 1)
+    if only != "issues":
+        total = await db.products.count_documents(query)
+        cur = cur.skip(skip).limit(limit)
+    async for p in cur:
+        scanned += 1
+        refs = []
+        for r in [p.get("image_url"), *(p.get("images") or [])]:
+            if isinstance(r, str) and r.startswith("/api/img/") and r not in refs:
+                refs.append(r)
+        rows = {d["ref"]: d async for d in db[lib.LIB].find({"ref": {"$in": refs}}, {"_id": 0, "id": 1, "ref": 1, "status": 1,
+                                                                                        "stored_bytes": 1, "width": 1, "height": 1})}
+        have = {d["_id"] for d in await db.product_image_files.find({"_id": {"$in": [r[len('/api/img/'):].split('?')[0] for r in refs]}},
+                                                                    {"_id": 1}).to_list(None)}
+        photos = [{"ref": r, "cover": r == p.get("image_url"), "file_exists": r[len('/api/img/'):].split('?')[0] in have,
+                   **({k: v for k, v in rows[r].items() if k != "ref"} if r in rows else {"status": "unregistered"})} for r in refs]
+        issue = any(x["status"] != "approved" or not x["file_exists"] for x in photos)
+        if only == "issues" and not issue:
+            continue
+        out.append({"product": {k: p.get(k) for k in ("id", "name", "category", "vendor_id")},
+                    "photos": photos, "approved": sum(1 for x in photos if x["status"] == "approved" and x["file_exists"]),
+                    "has_issue": issue})
+        if only == "issues" and len(out) >= skip + limit:
+            break
+        if scanned > 5000:
+            break
+    if only == "issues":
+        total, out = None, out[skip:skip + limit]
+    return {"items": out, "total": total, "page": page, "limit": limit}
+
+
+MERGES = "image_merges"
+
+
+@router.get("/admin/image-library/duplicates")
+async def duplicates(_: Dict[str, Any] = Depends(ADMIN)):
+    """Suggested merges: exact same file content, and 'same photo, other size'
+    matches. Suggestions only — nothing changes until an admin merges."""
+    out = []
+    async for g in db[lib.LIB].aggregate([
+            {"$match": {"status": {"$nin": ["trashed", "deleted", "rejected"]}}},
+            {"$group": {"_id": "$sha256", "ids": {"$push": "$id"}, "n": {"$sum": 1}}}, {"$match": {"n": {"$gt": 1}}}]):
+        out.append({"kind": "exact", "image_ids": g["ids"]})
+    async for r in db[lib.LIB].find({"status": {"$nin": ["trashed", "deleted", "rejected"]}, "candidates.relation": "same_photo"},
+                                    {"_id": 0, "id": 1, "candidates": 1}).limit(200):
+        for c in r["candidates"]:
+            if c.get("relation") == "same_photo":
+                out.append({"kind": "same_photo", "image_ids": [c["image_id"], r["id"]], "similarity": c.get("similarity")})
+    items, seen = [], set()
+    for d in out:
+        pair = frozenset(d["image_ids"])
+        if pair in seen:
+            continue
+        seen.add(pair)
+        if len(items) >= 100:
+            break
+        rows = []
+        for i in d["image_ids"]:
+            row = await db[lib.LIB].find_one({"id": i, "status": {"$nin": ["trashed", "deleted"]}},
+                                             {"_id": 0, "id": 1, "ref": 1, "status": 1, "width": 1, "height": 1, "stored_bytes": 1, "created_at": 1})
+            if row:
+                u = await lib.references(row["ref"], limit=3)
+                rows.append({**row, "references": u["count"], "products": u["products"]})
+        if len(rows) > 1:
+            items.append({**d, "images": rows})
+    return {"items": items}
+
+
+@router.post("/admin/image-library/duplicates/merge")
+async def merge_duplicate(payload: Dict[str, Any] = Body(...), admin: Dict[str, Any] = Depends(ADMIN)):
+    """Point every product using `drop_id` at `keep_id`, then move `drop_id` to
+    the 7-day undo bin. Nothing is deleted now; Undo puts every link back."""
+    from core.photo_cleanup import UNDO_DAYS
+    if payload.get("confirm") is not True:
+        raise HTTPException(400, "Please confirm the merge")
+    keep, drop = await _get(str(payload.get("keep_id") or "")), await _get(str(payload.get("drop_id") or ""))
+    if keep["id"] == drop["id"]:
+        raise HTTPException(400, "Pick two different photos")
+    if keep.get("status") != "approved":
+        raise HTTPException(409, "The photo you keep must be approved")
+    if drop.get("status") in ("trashed", "deleted"):
+        raise HTTPException(409, "That photo was already removed")
+    if not await db.product_image_files.find_one({"_id": keep["key"]}, {"_id": 1}):
+        raise HTTPException(409, "The photo you keep has no stored file")
+    if await lib.referenced_elsewhere(drop["ref"]):
+        raise HTTPException(409, "That photo is also used outside products (banner, layout…). Replace it there first.")
+    async with lib.lock_for(drop["key"]):
+        changed = []
+        async for p in db.products.find(lib.ref_query(drop["ref"]), {"_id": 1, "id": 1, "image_url": 1, "images": 1}):
+            imgs = list(p.get("images") or [])
+            new_imgs = []
+            for x in imgs:
+                y = keep["ref"] if x == drop["ref"] else x
+                if y not in new_imgs:
+                    new_imgs.append(y)
+            cover = keep["ref"] if p.get("image_url") == drop["ref"] else p.get("image_url")
+            await db.products.update_one({"_id": p["_id"]}, {"$set": {"images": new_imgs, "image_url": cover}})
+            changed.append({"id": p["id"], "image_url": p.get("image_url"), "images": imgs,
+                            "after_image_url": cover, "after_images": new_imgs})
+        now = time.time()
+        mid = "mrg_" + uuid.uuid4().hex[:16]
+        await db[MERGES].insert_one({"id": mid, "keep_id": keep["id"], "drop_id": drop["id"], "products": changed,
+                                     "status": "done", "at": now, "by": admin.get("id")})
+        await db[lib.LIB].update_one({"id": drop["id"]}, {"$set": {
+            "status": "trashed", "status_before_trash": drop["status"], "trashed_at": now, "trashed_by": admin.get("id"),
+            "purge_after": now + UNDO_DAYS * 86400, "merged_into": keep["id"], "merge_id": mid, "updated_at": now}})
+    await lib.audit(drop["id"], "merged", admin, into=keep["id"], products=len(changed), merge_id=mid)
+    _OVERVIEW_CACHE["data"] = None
+    return {"ok": True, "merge_id": mid, "products_updated": len(changed), "undo_days": UNDO_DAYS}
+
+
+@router.post("/admin/image-library/duplicates/merge/{merge_id}/undo")
+async def undo_merge(merge_id: str, admin: Dict[str, Any] = Depends(ADMIN)):
+    m = await db[MERGES].find_one_and_update({"id": merge_id, "status": "done"}, {"$set": {"status": "undoing"}})
+    if not m:
+        raise HTTPException(404, "Nothing to undo")
+    drop = await db[lib.LIB].find_one({"id": m["drop_id"]})
+    if not drop or drop.get("status") == "deleted":
+        await db[MERGES].update_one({"id": merge_id}, {"$set": {"status": "done"}})
+        raise HTTPException(409, "The undo window has passed")
+    from core import photo_cleanup
+    await photo_cleanup.restore([m["drop_id"]], admin, reason="merge undone")
+    restored, kept = 0, []
+    for p in m["products"]:
+        # Only put back products nobody has edited since the merge; later photo
+        # changes win and are reported instead of being overwritten.
+        res = await db.products.update_one(
+            {"id": p["id"], "image_url": p.get("after_image_url"), "images": p.get("after_images")},
+            {"$set": {"image_url": p["image_url"], "images": p["images"]}})
+        if res.matched_count:
+            restored += 1
+        else:
+            kept.append(p["id"])
+    await db[MERGES].update_one({"id": merge_id}, {"$set": {"status": "undone", "undone_at": time.time(), "undo_skipped": kept}})
+    await lib.audit(m["drop_id"], "merge_undone", admin, merge_id=merge_id, products=restored, skipped_changed=len(kept))
+    _OVERVIEW_CACHE["data"] = None
+    return {"ok": True, "products_restored": restored, "skipped_changed_since": kept}

@@ -14,12 +14,16 @@ import { OverviewTab } from "../../src/image-library/overview-tab";
 import { ImageList } from "../../src/image-library/image-list";
 import { StorageTab } from "../../src/image-library/storage-tab";
 import { CompareSheet } from "../../src/image-library/compare-sheet";
+import { ProductsTab } from "../../src/image-library/products-tab";
+import { DuplicatesTab } from "../../src/image-library/duplicates-tab";
 import { ui } from "../../src/image-library/ui";
 
-type Tab = "overview" | "review" | "library" | "storage";
+type Tab = "overview" | "review" | "products" | "duplicates" | "library" | "storage";
 const TABS: { k: Tab; l: string; i: any }[] = [
   { k: "overview", l: "Overview", i: "bar-chart-2" },
   { k: "review", l: "Review", i: "eye" },
+  { k: "products", l: "Products", i: "package" },
+  { k: "duplicates", l: "Duplicates", i: "copy" },
   { k: "library", l: "Library", i: "grid" },
   { k: "storage", l: "Storage", i: "hard-drive" },
 ];
@@ -35,25 +39,29 @@ export default function AdminImageLibrary() {
         <TouchableOpacity onPress={() => router.back()} style={st.iconBtn} testID="il-back" accessibilityLabel="Back"><Feather name="arrow-left" size={20} color={colors.textMain} /></TouchableOpacity>
         <Text style={st.title}>Image library</Text>
       </View>
-      <View style={st.tabs}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={st.tabs}>
         {TABS.map((t) => (
           <TouchableOpacity key={t.k} onPress={() => setTab(t.k)} style={[st.tab, tab === t.k && st.tabOn]} testID={`il-tab-${t.k}`}>
             <Feather name={t.i} size={14} color={tab === t.k ? colors.primary : colors.textMuted} />
             <Text style={[ui.chipText, tab === t.k && ui.chipTextOn]}>{t.l}</Text>
           </TouchableOpacity>
         ))}
-      </View>
+      </ScrollView>
       <View style={{ flex: 1, paddingHorizontal: spacing.md }}>
         {tab === "overview" ? (
           <ScrollView contentContainerStyle={{ paddingBottom: 60 }}>
             <OverviewTab key={tick} onOpenReview={() => setTab("review")} />
           </ScrollView>
         ) : tab === "review" ? (
-          <ImageList fixedStatus="pending_review" onOpen={setOpen} refreshKey={tick} />
+          <ImageList key="review" fixedStatus="pending_review" onOpen={setOpen} refreshKey={tick} />
+        ) : tab === "products" ? (
+          <ProductsTab onOpen={setOpen} refreshKey={tick} />
+        ) : tab === "duplicates" ? (
+          <DuplicatesTab onChanged={() => setTick((n) => n + 1)} />
         ) : tab === "storage" ? (
           <StorageTab />
         ) : (
-          <ImageList onOpen={setOpen} refreshKey={tick} />
+          <ImageList key="library" onOpen={setOpen} refreshKey={tick} />
         )}
       </View>
       <CompareSheet id={open} onClose={() => setOpen(null)} onChanged={() => setTick((n) => n + 1)} />
@@ -67,6 +75,6 @@ const st = StyleSheet.create({
   iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   title: { flex: 1, fontSize: 18, fontWeight: "800", color: colors.textMain },
   tabs: { flexDirection: "row", gap: 8, paddingHorizontal: spacing.md, marginBottom: 10 },
-  tab: { flex: 1, minHeight: 44, borderRadius: 999, borderWidth: 1, borderColor: colors.border, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+  tab: { minHeight: 44, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: colors.border, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
   tabOn: { borderColor: colors.primary, backgroundColor: colors.surfaceMuted },
 });
