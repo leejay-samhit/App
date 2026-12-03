@@ -285,7 +285,7 @@ def test_12_13_compression_quality_alpha_and_no_recompress():
     u = url("big"); CONTENT[u] = big
     ref, _ = persist(u)
     e = entry(ref)
-    assert max(e["width"], e["height"]) == 1280 and e["stored_bytes"] < e["original_bytes"]
+    assert max(e["width"], e["height"]) <= 800 and e["stored_bytes"] < e["original_bytes"]   # Dec 2026: 800 px / 50 KB target
     assert e["compressed"] is True and MDB.image_originals.find_one({"image_id": e["id"]})["bytes"] == len(big)
     # quality: the optimised copy still looks like the original
     a = lib.phash(big); b = lib.phash(MDB.product_image_files.find_one({"_id": e["key"]})["data"])

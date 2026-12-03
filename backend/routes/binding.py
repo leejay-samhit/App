@@ -7,8 +7,7 @@
   POST /sim-binding/start                → challenge bound to user+device+SIM
   GET  /sim-binding/state                → poll: pending / sms_received / ...
   POST /sim-binding/confirm              → same installation re-reads its SIM
-  POST /sim-binding/auto-start           → one tap: gateway texts a code (SMS Retriever)
-  POST /sim-binding/auto-confirm         → app submits the auto-read code + fresh SIM reading
+  POST /sim-binding/auto-start|auto-confirm → RETIRED (410): a received code is not SIM proof
   GET  /admin/binding/verifications      → recent SIM checks + gateway health (no codes)
   POST /sim-binding/heartbeat            → SIM change / foreground re-check
   GET  /admin/binding/config             PATCH /admin/binding/config
@@ -21,11 +20,9 @@ The device secret travels in `X-Slangcart-Device: <device_id>:<secret>`.
 """
 from __future__ import annotations
 
-import hmac
-import re
-import secrets
-from datetime import timedelta
 from typing import Any, Dict, Optional
+
+import re
 
 import jwt
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
@@ -161,7 +158,8 @@ def _sim_extra(request: Request, device: Dict[str, Any], sim: Dict[str, Any]) ->
 async def sim_start(request: Request, payload: Dict[str, Any] = Body(...),
                     user: Dict[str, Any] = Depends(get_current_user),
                     x_device: Optional[str] = Header(default=None, alias=DEVICE_HEADER)):
-    """Fallback (older app builds): the customer sends an SMS from their SIM to the gateway."""
+    """The ONLY SIM-binding method: the customer sends the challenge from the
+    chosen SIM; the gateway reports the originating number server-side."""
     device, sim = await _prepare_sim_start(request, payload, user, x_device)
     try:
         started = await sms_gateway.start_challenge(user, user["phone"], extra=_sim_extra(request, device, sim))
@@ -172,100 +170,26 @@ async def sim_start(request: Request, payload: Dict[str, Any] = Body(...),
     return started
 
 
-# ── One-tap: gateway texts a code, Android SMS Retriever hands it to the app ──
-# No SMS permission is involved: Google Play services delivers ONLY the message
-# that ends with this app's 11-character hash, and only to this app.
-APP_HASH = re.compile(r"^[A-Za-z0-9+/]{11}$")
-OTP_TTL_SECONDS = 300
-MAX_OTP_ATTEMPTS = 5
+# ── Retired Dec 2026: gateway-sent code + SMS Retriever ──
+# A code that ARRIVES on a phone (or is forwarded / copied to it) proves
+# nothing about which SIM is inside that phone. SIM Binding is now only ever
+# proven by a customer-SENT SMS whose originating number the gateway reports
+# server-side (POST /sim-binding/start → /v1/sms-gateway/incoming → confirm).
+# Older app builds still call these; they fail closed and are told to update.
+_RETIRED = {"code": "auto_read_retired",
+            "message": "Please update the Slangcart app and verify by sending an SMS from your SIM."}
 
 
 @router.post("/sim-binding/auto-start")
-@limiter.limit("10/hour")
-async def sim_auto_start(request: Request, payload: Dict[str, Any] = Body(...),
-                         user: Dict[str, Any] = Depends(get_current_user),
-                         x_device: Optional[str] = Header(default=None, alias=DEVICE_HEADER)):
-    app_hash = str(payload.get("app_hash") or "")
-    if not APP_HASH.match(app_hash):
-        raise HTTPException(status_code=400, detail={"code": "bad_app_hash",
-                                                     "message": "Please update the Slangcart app and try again."})
-    device, sim = await _prepare_sim_start(request, payload, user, x_device)
-    otp = f"{secrets.randbelow(10 ** 6):06d}"
-    try:
-        started = await sms_gateway.start_challenge(
-            user, user["phone"], extra={**_sim_extra(request, device, sim), "mode": "mt_otp", "otp_attempts": 0})
-        cid = started["challenge_id"]
-        await db.sms_gateway_challenges.update_one({"id": cid}, {"$set": {
-            "challenge_hash": sms_gateway.hash_challenge(otp),        # only the hash is stored
-            "expires_at": (now_utc() + timedelta(seconds=OTP_TTL_SECONDS)).isoformat(),
-            "send_status": "sending"}})
-        try:
-            from routes.sms_gateway import _public_base
-            base = _public_base()
-            sent = await sms_gateway.send_sms(
-                user["phone"], f"<#> {otp} is your Slangcart verification code. Never share it.\n{app_hash}",
-                status_webhook=f"{base}/api/v1/sms-gateway/status" if base.startswith("https://") else None)
-        except sms_gateway.SmsGatewayError as e:
-            await db.sms_gateway_challenges.update_one({"id": cid}, {"$set": {
-                "status": "send_failed", "send_status": "failed", "last_failure": e.code,
-                "last_failure_at": now_utc().isoformat()}})
-            await binding.audit(user["id"], device["id"], "sim.otp_send_failed", e.code, details={"challenge_id": cid})
-            raise
-        await db.sms_gateway_challenges.update_one({"id": cid}, {"$set": {
-            "send_status": sent.get("status") or "queued", "sms_id": sent.get("sms_id")}})
-    except Exception as e:
-        raise _err(e)
-    await binding.audit(user["id"], device["id"], "sim.otp_sent",
-                        details={"challenge_id": cid, "slot": sim["slot_index"]})
-    return {"challenge_id": cid, "expires_in": OTP_TTL_SECONDS}
+async def sim_auto_start(user: Dict[str, Any] = Depends(get_current_user)):
+    await binding.audit(user["id"], None, "sim.auto_read_refused", "retired")
+    raise HTTPException(status_code=410, detail=_RETIRED)
 
 
 @router.post("/sim-binding/auto-confirm")
-@limiter.limit("30/hour")
-async def sim_auto_confirm(request: Request, payload: Dict[str, Any] = Body(...),
-                           user: Dict[str, Any] = Depends(get_current_user),
-                           x_device: Optional[str] = Header(default=None, alias=DEVICE_HEADER)):
-    device = await _device(user, x_device)
-    cid = str(payload.get("challenge_id") or "")[:40]
-    code = re.sub(r"\D", "", str(payload.get("code") or ""))[:6]
-    ch = await db.sms_gateway_challenges.find_one(
-        {"id": cid, "user_id": user["id"], "purpose": "sim_bind", "mode": "mt_otp"}, {"_id": 0})
-    if not ch:
-        raise HTTPException(status_code=404, detail={"code": "challenge_unknown",
-                                                     "message": "This verification was not found. Start again."})
-    if ch.get("device_id") != device["id"]:
-        await binding.audit(user["id"], device["id"], "sim.confirm_rejected", "wrong_device", details={"challenge_id": cid})
-        raise HTTPException(status_code=403, detail={"code": "wrong_device",
-                                                     "message": "This verification belongs to a different device."})
-    if ch.get("status") != "pending":
-        raise HTTPException(status_code=409, detail={"code": "challenge_closed",
-                                                     "message": "This verification is closed. Start again."})
-    if ch.get("expires_at", "") <= now_utc().isoformat():
-        await db.sms_gateway_challenges.update_one({"id": cid, "status": "pending"}, {"$set": {"status": "expired"}})
-        raise HTTPException(status_code=409, detail={"code": "expired", "message": "That code expired. Start again."})
-    if len(code) != 6 or not hmac.compare_digest(ch.get("challenge_hash", ""), sms_gateway.hash_challenge(code)):
-        n = int(ch.get("otp_attempts") or 0) + 1
-        upd: Dict[str, Any] = {"otp_attempts": n, "last_failure": "invalid_code", "last_failure_at": now_utc().isoformat()}
-        if n >= MAX_OTP_ATTEMPTS:
-            upd["status"] = "rejected"
-        await db.sms_gateway_challenges.update_one({"id": cid}, {"$set": upd})
-        await binding.audit(user["id"], device["id"], "sim.confirm_rejected", "invalid_code", details={"challenge_id": cid})
-        raise HTTPException(status_code=400, detail={
-            "code": "invalid_code",
-            "message": "Too many wrong codes. Start again." if n >= MAX_OTP_ATTEMPTS else "That code isn't right."})
-    # Atomic, single use: a replayed code finds nothing pending.
-    claimed = await db.sms_gateway_challenges.find_one_and_update(
-        {"id": cid, "status": "pending"},
-        {"$set": {"status": "sms_received", "sms_received_at": now_utc().isoformat(), "send_status": "received"}})
-    if not claimed:
-        raise HTTPException(status_code=409, detail={"code": "challenge_closed",
-                                                     "message": "This verification was already used."})
-    await binding.audit(user["id"], device["id"], "sim.otp_matched", details={"challenge_id": cid})
-    try:
-        row = await binding.confirm(user, device, cid, payload.get("reading"))
-    except Exception as e:
-        raise _err(e)
-    return {"ok": True, "binding": row, "status": await binding.evaluate(user, x_device)}
+async def sim_auto_confirm(user: Dict[str, Any] = Depends(get_current_user)):
+    await binding.audit(user["id"], None, "sim.auto_read_refused", "retired")
+    raise HTTPException(status_code=410, detail=_RETIRED)
 
 
 @router.get("/sim-binding/state")
@@ -291,7 +215,8 @@ async def sim_confirm(request: Request, payload: Dict[str, Any] = Body(...),
                       x_device: Optional[str] = Header(default=None, alias=DEVICE_HEADER)):
     device = await _device(user, x_device)
     try:
-        row = await binding.confirm(user, device, str(payload.get("challenge_id") or ""), payload.get("reading"))
+        row = await binding.confirm(user, device, str(payload.get("challenge_id") or ""), payload.get("reading"),
+                                    session_id=_sid(request))
     except Exception as e:
         raise _err(e)
     return {"ok": True, "binding": row, "status": await binding.evaluate(user, x_device)}

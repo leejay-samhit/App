@@ -117,6 +117,7 @@ export function CompareSheet({ id, onClose, onChanged }: { id: string | null; on
                 <ProductImage uri={a.ref} style={st.altImg} resizeMode="cover" compact />
                 <View style={{ flex: 1, gap: 2 }}>
                   {a.similarity != null ? <Text style={st.sim}>{a.similarity}% alike</Text> : <Text style={ui.body}>{a.reason}</Text>}
+                  {a.relation ? <Text style={ui.body}>{a.relation === "same_photo" ? "Same photo, other size — check the product" : "Possible variant — check the product"}</Text> : null}
                   <Text style={ui.strong} numberOfLines={1}>{a.product?.name || "—"}</Text>
                   <Text style={ui.body} numberOfLines={1}>{a.product?.category || ""}</Text>
                   <Facts img={a} />

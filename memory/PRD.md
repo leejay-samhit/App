@@ -3347,3 +3347,15 @@ plus frontend runs), with the transaction count (2,827) and wallet total
 - NEXT: Master Prompt 2 (BUG-007 service categories / icons / uploads / AI images / customer sync).
 - Dec 2026 BUG-007 (preview): service category visuals now in persistent image store (/api/img, sha1 dedup) via POST /api/admin/service-categories/upload + save-time storage of AI data URLs; icon_type builtin|uploaded|ai, icon_url, icon_storage_key, banner_url, icon_color/icon_background/background; startup migrate_category_images (legacy b64 kept as backup, never sent); safe delete counts pending applications; customers (shop/services, services/apply) render images (?w=160 thumbs) with safeServiceIcon fallback. src/utils/upload.ts uploadForm added. Tests iso_iter157 (2), iteration_149.
 - Dec 2026 WEB-V2-003: every existing reset (whole-app reset_engine, shop catalogue, per-account) keeps service_categories, service_subcategories, shop_categories, legal_pages + the image files categories reference (job.keep_image_keys). No new reset endpoints. Test iso_iter158 (2 passed).
+- Dec 2026 consolidated: category colour pickers (icon_color/icon_background/background + live preview, customer tiles), provider reassignment (GET /providers, POST /reassign; disable/delete 409 providers_assigned), restore keep_current (default ON) skips CATEGORY_LEGAL_KEEP + keeps their image files on wipe. Tests iso_iter157 (3), iteration_150.
+
+## Dec 2026 — CRITICAL SIM verification bypass fix
+- Root cause: `/sim-binding/auto-start` + `/auto-confirm` (gateway texts code → SMS Retriever reads it → binding). A forwarded SMS on phone B bound the SIM.
+- Fix: both endpoints now return 410 `auto_read_retired`; `core.binding.confirm` only accepts customer-SENT challenges whose gateway-reported sender (`verified_sender`, set server-side in `claim_challenge`) equals the registered number, for the same account + device + login session (`session_id`), unexpired, single-use (atomic consume), SIM still present. mt_otp challenges rejected.
+- Idempotent startup migration `revoke_received_code_bindings()` marks old received-code bindings invalid (`reverify_sender_required`); nothing deleted, no account auto-verified.
+- Frontend `secure-verification.tsx`: only "send SMS from your SIM" flow.
+- Tests: `tests/iso_iter160_sim_sender_proof.py` (scenarios A–J, 7 passed, isolated DB). Old `iso_iter152_sim_autoverify.py` removed (tested the retired path).
+- Known limit: without SEND_SMS the app opens Messages; the server cannot know which slot or handset physically sent the SMS — only that the registered number sent it. Physical-phone tests not yet done.
+
+## Dec 2026 — Image Library Phase 1 (in progress)
+- 800 px / 50 KB WebP target with gentle 640/512 px steps; originals kept; optimise-existing job (dry run default) + rollback; same-photo / possible-variant both go to manual review; broken-link job (dry run default) removes only confirmed-broken /api/img links with no restorable original, flags product for vendor Missing Photos, audits. Tests: iso_iter159 (3 passed), test_iter143 (12 passed), iso_iter145 (13 passed).

@@ -130,7 +130,7 @@ async def _alternatives(doc: Dict[str, Any], refs: Dict[str, Any]) -> List[Dict[
     with the same name / catalogue id."""
     seen, out = {doc["ref"]}, []
 
-    async def add(ref: str, why: str, similarity: Optional[float] = None):
+    async def add(ref: str, why: str, similarity: Optional[float] = None, relation: Optional[str] = None):
         if ref in seen:
             return
         seen.add(ref)
@@ -138,11 +138,11 @@ async def _alternatives(doc: Dict[str, Any], refs: Dict[str, Any]) -> List[Dict[
         if not row or not await db.product_image_files.find_one({"_id": row["key"]}, {"_id": 1}):
             return
         u = await lib.references(ref, limit=1)
-        out.append({**row, "reason": why, "similarity": similarity, "references": u["count"],
+        out.append({**row, "reason": why, "similarity": similarity, "relation": relation, "references": u["count"],
                     "vendor_count": u["vendor_count"], "product": u["products"][0] if u["products"] else None})
 
     for c in doc.get("candidates") or []:
-        await add(c["ref"], "looks alike", c.get("similarity"))
+        await add(c["ref"], "looks alike", c.get("similarity"), c.get("relation"))
     names = set()
     for p in refs["products"][:20]:
         full = await db.products.find_one({"id": p["id"]}, {"_id": 0, "images": 1, "image_url": 1, "name": 1, "catalogue_id": 1})
@@ -468,3 +468,99 @@ async def storage_report(_: Dict[str, Any] = Depends(ADMIN)):
                     "note": "Preview only. Legacy photos (stored before the library) are never listed — ownership is uncertain."},
         "shared": shared, "deletion_history": deletions, "generated_at": time.time(),
     }
+
+
+_SUPER = require_admin_role("super_admin")
+
+
+# ── Phase 1 (Dec 2026): optimise EXISTING photos towards 50 KB, safely ─────
+# In place: the file keeps its key, so every product / vendor / category
+# reference stays exactly as it is (nothing to rewrite, nothing can break).
+# The previous bytes are saved in image_originals FIRST; the new bytes are
+# decoded and checked (same aspect, same colours, pHash still matches) before
+# they replace anything. "Restore original" puts the old bytes back.
+@router.post("/admin/image-library/jobs/optimize")
+async def optimize_existing(payload: Dict[str, Any] = Body(default={}), admin: Dict[str, Any] = Depends(_SUPER)):
+    from bson.binary import Binary
+    from core.image_store import FILES, TARGET_BYTES, _normalise_bytes
+    limit = max(1, min(int(payload.get("limit") or 20), 50))   # small batches: each photo is CPU work
+    dry = bool(payload.get("dry_run"))
+    done, skipped, exceptions, saved = [], [], [], 0
+    rows = await db[lib.LIB].find(
+        {"stored_bytes": {"$gt": TARGET_BYTES}, "optimized_in_place": {"$ne": True}, "optimize_failed": {"$ne": True}},
+        {"_id": 0, "id": 1, "key": 1, "stored_bytes": 1}).limit(limit).to_list(limit)
+    for r in rows:
+        async with lib.lock_for(r["key"]):
+            f = await db[FILES].find_one({"_id": r["key"]})
+            if not f:
+                skipped.append({"id": r["id"], "reason": "file missing"}); continue
+            old = bytes(f["data"])
+            new, ctype, _ = await asyncio.to_thread(_normalise_bytes, old)
+            if not new or len(new) >= len(old):
+                if not dry:
+                    await db[lib.LIB].update_one({"id": r["id"]}, {"$set": {"optimize_failed": True, "optimize_reason": "no saving"}})
+                skipped.append({"id": r["id"], "reason": "no saving"}); continue
+            m_old, _e1 = lib.validate(old, max_bytes=64 * 1024 * 1024)
+            m_new, _e2 = lib.validate(new, max_bytes=64 * 1024 * 1024)
+            h_old, h_new = lib.phash(old), lib.phash(new)
+            ok = bool(m_old and m_new and h_old is not None and h_new is not None
+                      and lib.hamming(h_old, h_new) <= 8          # same picture re-encoded: pHash barely moves
+                      and abs(m_old["width"] / m_old["height"] - m_new["width"] / m_new["height"]) < 0.02
+                      and lib.colour_dist(lib.colour_sig(old), lib.colour_sig(new)) <= 6)
+            if not ok:
+                if not dry:
+                    await db[lib.LIB].update_one({"id": r["id"]}, {"$set": {"optimize_failed": True, "optimize_reason": "quality check failed"}})
+                exceptions.append({"id": r["id"], "reason": "quality check failed"}); continue
+            if dry:
+                done.append({"id": r["id"], "from": len(old), "to": len(new)}); continue
+            osha = lib.sha256(old)
+            await db[lib.ORIGINALS].update_one({"_id": osha}, {"$setOnInsert": {
+                "image_id": r["id"], "data": Binary(old), "bytes": len(old), "content_type": f.get("content_type"),
+                "created_at": time.time(), "reason": "pre_optimize"}}, upsert=True)
+            if not await db[lib.ORIGINALS].find_one({"_id": osha}, {"_id": 1}):
+                skipped.append({"id": r["id"], "reason": "original not saved"}); continue
+            await db[FILES].update_one({"_id": r["key"]}, {"$set": {"data": Binary(new), "bytes": len(new), "content_type": ctype}})
+            await db[lib.LIB].update_one({"id": r["id"]}, {"$set": {
+                "stored_bytes": len(new), "content_type": ctype, "width": m_new["width"], "height": m_new["height"],
+                "optimized_in_place": True, "pre_optimize_sha256": osha, "pre_optimize_bytes": len(old),
+                "size_exception": len(new) > TARGET_BYTES, "updated_at": time.time()},
+                "$addToSet": {"original_sha256s": osha}})
+            await lib.audit(r["id"], "optimized", admin, before=len(old), after=len(new))
+            saved += len(old) - len(new)
+            done.append({"id": r["id"], "from": len(old), "to": len(new)})
+    if saved:
+        await lib.bump("bytes_saved", saved)
+    remaining = await db[lib.LIB].count_documents({"stored_bytes": {"$gt": TARGET_BYTES}, "optimized_in_place": {"$ne": True},
+                                                   "optimize_failed": {"$ne": True}})
+    return {"ok": True, "dry_run": dry, "optimized": done, "skipped": skipped, "exceptions": exceptions,
+            "bytes_saved": saved, "remaining": remaining}
+
+
+@router.post("/admin/image-library/items/{image_id}/restore-original")
+async def restore_original(image_id: str, admin: Dict[str, Any] = Depends(_SUPER)):
+    """Rollback of an in-place optimisation: the saved original bytes go back."""
+    from core.image_store import FILES
+    row = await db[lib.LIB].find_one({"id": image_id}, {"_id": 0, "key": 1, "pre_optimize_sha256": 1})
+    if not row or not row.get("pre_optimize_sha256"):
+        raise HTTPException(status_code=404, detail="No saved original for this photo")
+    o = await db[lib.ORIGINALS].find_one({"_id": row["pre_optimize_sha256"]})
+    if not o:
+        raise HTTPException(status_code=404, detail="Saved original is missing")
+    await db[FILES].update_one({"_id": row["key"]}, {"$set": {"data": o["data"], "bytes": o["bytes"],
+                                                                "content_type": o.get("content_type") or "image/jpeg"}})
+    await db[lib.LIB].update_one({"id": image_id}, {"$set": {"stored_bytes": o["bytes"], "optimized_in_place": False,
+                                                              "optimize_failed": True, "optimize_reason": "restored by admin"}})
+    await lib.audit(image_id, "optimize_rolled_back", admin)
+    return {"ok": True}
+
+
+@router.post("/admin/image-library/jobs/broken-links")
+async def job_broken_links(payload: Dict[str, Any] = Body(default={}), admin: Dict[str, Any] = Depends(ADMIN)):
+    """Preview (dry_run, default) or remove confirmed-broken product photo links."""
+    from core import photo_health
+    dry = payload.get("dry_run", True) is not False
+    out = await photo_health.unlink_broken(dry_run=dry)
+    if not dry:
+        await lib.audit("broken-links-job", "broken_links_job", admin, removed=len(out["removed"]))
+        _OVERVIEW_CACHE["data"] = None
+    return out

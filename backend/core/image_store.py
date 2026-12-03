@@ -74,8 +74,35 @@ FILES = "product_image_files"
 #: Hard ceiling on a single download. Shopify originals are ~1-3 MB.
 MAX_DOWNLOAD_BYTES = 12 * 1024 * 1024
 #: Long edge after normalisation. Detail view is retina-sharp at 1280.
-MAX_DIM = 1280
+# Image Library Phase 1 (Dec 2026): stored product photos ≤ 800 px, WebP,
+# adaptive quality towards a 50 KB target (see _encode_target).
+MAX_DIM = 800
 JPEG_QUALITY = 82
+TARGET_BYTES = 50 * 1024
+_QUALITY_STEPS = (82, 76, 70, 64, 58, 52)   # never below 52: below that edges/text visibly degrade
+
+
+def _encode_target(img, alpha: bool) -> bytes:
+    """Smallest acceptable WebP: first quality step that fits TARGET_BYTES.
+    Very detailed photos get one or two gentle size steps (640 → 512 px, still
+    sharp on a phone) before giving up; whatever is left over 50 KB is flagged
+    by the library for review — never pushed into visible damage."""
+    out = b""
+    for side in (None, 640, 512):
+        im = img
+        if side and max(img.size) > side:
+            r = side / max(img.size)
+            from PIL import Image
+            im = img.resize((max(1, int(img.size[0] * r)), max(1, int(img.size[1] * r))), Image.LANCZOS)
+        elif side:
+            continue
+        for q in _QUALITY_STEPS:
+            buf = io.BytesIO()
+            im.save(buf, format="WEBP", quality=q, method=4)
+            out = buf.getvalue()
+            if len(out) <= TARGET_BYTES:
+                return out
+    return out
 
 _TIMEOUT = httpx.Timeout(20.0, connect=10.0)
 _RETRY_DELAYS = (0.0, 0.8, 2.0)          # 3 attempts total
@@ -382,10 +409,8 @@ def _normalise_bytes(raw: bytes) -> Tuple[Optional[bytes], str, str]:
             if max(w, h) > MAX_DIM:
                 r = MAX_DIM / max(w, h)
                 rgba = rgba.resize((max(1, int(w * r)), max(1, int(h * r))), Image.LANCZOS)
-            buf = io.BytesIO()
-            rgba.save(buf, format="WEBP", quality=90, method=4)
-            out = buf.getvalue()
-            if len(out) >= len(raw) and max(w, h) <= MAX_DIM and ext in ("png", "webp"):
+            out = _encode_target(rgba, True)
+            if len(out) >= len(raw) and len(raw) <= TARGET_BYTES and max(w, h) <= MAX_DIM and ext in ("png", "webp"):
                 return raw, sniffed, ext
             return out, "image/webp", "webp"
         if img.mode not in ("RGB", "L"):
@@ -400,14 +425,12 @@ def _normalise_bytes(raw: bytes) -> Tuple[Optional[bytes], str, str]:
         if long_side > MAX_DIM:
             ratio = MAX_DIM / long_side
             img = img.resize((max(1, int(w * ratio)), max(1, int(h * ratio))), Image.LANCZOS)
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=JPEG_QUALITY, optimize=True, progressive=True)
-        out = buf.getvalue()
+        out = _encode_target(img, False)
     except Exception:
         return (None, "", "") if exotic else (raw, sniffed, ext or "jpg")
-    if len(out) >= len(raw) and long_side <= MAX_DIM and ext:
-        return raw, sniffed, ext
-    return out, "image/jpeg", "jpg"
+    if len(out) >= len(raw) and len(raw) <= TARGET_BYTES and long_side <= MAX_DIM and ext:
+        return raw, sniffed, ext          # already small enough — never re-compress
+    return out, "image/webp", "webp"
 
 
 _URL_HOT: Dict[str, Tuple[str, float]] = {}

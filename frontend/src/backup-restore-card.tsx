@@ -74,7 +74,7 @@ export function BackupRestoreCard({ onDone }: { onDone?: () => void }) {
   const [progress, setProgress] = useState("");
   const [result, setResult] = useState("");
 
-  const reset = () => { setFile(null); setPassword(""); setUploadId(""); setPreview(null); setPin(""); };
+  const reset = () => { setFile(null); setPassword(""); setUploadId(""); setPreview(null); setPin(""); setKeepCurrent(true); setMode("merge"); };
 
   const onPick = useCallback(async () => {
     setResult("");

@@ -7,7 +7,7 @@ export type LibImage = {
   id: string; key: string; ref: string; status: string; width: number; height: number;
   stored_bytes: number; original_bytes: number; compressed?: boolean; content_type?: string;
   first_source_url?: string | null; created_at: number; origin?: string; scope?: string;
-  references?: number; vendor_count?: number; similarity?: number | null; reason?: string;
+  references?: number; vendor_count?: number; similarity?: number | null; reason?: string; relation?: string;
   product?: { id: string; name?: string; category?: string } | null;
   candidates?: { image_id: string; ref: string; similarity: number }[];
   rejected_reason?: string; file_deleted?: boolean; kept_reason?: string | null;

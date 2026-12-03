@@ -2,13 +2,11 @@
  * Secure chat verification (Jun 2027) — three separate checks:
  *   1. Mobile number  (WhatsApp code via OTPly)
  *   2. This device    (this Slangcart installation is authorised)
- *   3. SIM in phone   One tap: the central gateway texts a code to the
- *                      registered number, Google's SMS Retriever hands it to
- *                      this app (no SMS permission), the app submits it with a
- *                      fresh SIM reading and the SERVER decides. Proves the
- *                      number's SMS reached this phone — not which slot.
- *                      Older builds without the Retriever fall back to the
- *                      customer sending an SMS from Messages.
+ *   3. SIM in phone   The customer SENDS a one-time challenge from the chosen
+ *                      SIM; the gateway reports the originating number to the
+ *                      server, which accepts only the registered number for
+ *                      this account + device + sign-in. A code received or
+ *                      forwarded onto a phone is never SIM proof (Dec 2026).
  * Every result shown here comes from the server. Shopping, wallet, orders,
  * KYC and profile never depend on this screen.
  */
@@ -28,9 +26,7 @@ import {
   checkPhonePermission, loadDeviceCreds, readSimsForServer, registerDevice,
   requestPhonePermission, PhonePermission,
 } from "../src/device-binding";
-import {
-  isNativeAvailable, SimSub, isRetrieverAvailable, getAppHash, startSmsRetriever, stopSmsRetriever, onSmsRetrieved,
-} from "../modules/sim-binding";
+import { isNativeAvailable, SimSub } from "../modules/sim-binding";
 import { colors, radii, spacing } from "../src/theme";
 
 type Status = {
@@ -60,6 +56,7 @@ const REASONS: Record<string, string> = {
   number_changed: "Your mobile number changed.",
   reverify_due: "It's time for your regular re-check.",
   admin_reverify: "Support asked for a fresh check.",
+  reverify_sender_required: "Please verify again by sending an SMS from your SIM.",
 };
 
 const slotLabel = (s: SimSub) => `SIM ${s.slot_index + 1}${s.is_esim ? " (eSIM)" : ""}`;
@@ -78,16 +75,13 @@ export default function SecureVerification() {
   const [challenge, setChallenge] = useState<{ id: string; send_to: string; message: string } | null>(null);
   // BUG-002 (Dec 2026): no manual code entry — a failed or late SMS only
   // ever offers "Try again", and success is only what the server confirms.
-  const [phase, setPhase] = useState<"idle" | "sending" | "waiting" | "confirming" | "failed" | "done">("idle");
+  const [phase, setPhase] = useState<"idle" | "waiting" | "confirming" | "failed" | "done">("idle");
   const poll = useRef<ReturnType<typeof setInterval> | null>(null);
-  const waitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const autoId = useRef<string | null>(null);
 
   const stop = () => {
     if (poll.current) { clearInterval(poll.current); poll.current = null; }
-    if (waitTimer.current) { clearTimeout(waitTimer.current); waitTimer.current = null; }
   };
-  useEffect(() => () => { stop(); stopSmsRetriever(); }, []);
+  useEffect(() => () => stop(), []);
 
   const load = useCallback(async () => {
     if (!userId) return;
@@ -134,72 +128,13 @@ export default function SecureVerification() {
       // Re-read the SIMs NOW, on this phone, after the SMS arrived.
       const reading = await readSimsForServer();
       await api.post("/sim-binding/confirm", { challenge_id: id, reading });
-      setChallenge(null); setPhase("idle"); setMsg("");
+      setChallenge(null); setPhase("done"); setMsg("");
       await load();
     } catch (e) {
-      setPhase("idle"); setChallenge(null);
+      setPhase("failed"); setChallenge(null);
       setMsg(formatApiError(e));
       await load();
     }
-  };
-
-  // ── One tap: Verify mobile → code sent → auto-read → server validates ──
-  const submitCode = async (code: string) => {
-    const id = autoId.current;
-    if (!id) return;
-    stop(); setPhase("confirming"); setMsg("");
-    try {
-      const reading = await readSimsForServer();      // re-read the SIMs NOW, on this phone
-      await api.post("/sim-binding/auto-confirm", { challenge_id: id, code, reading });
-      autoId.current = null;
-      setPhase("done");
-      await load();
-    } catch (e: any) {
-      setMsg(formatApiError(e));
-      autoId.current = null; setPhase("failed"); await load();
-    }
-  };
-
-  useEffect(() => {
-    const sub = onSmsRetrieved((r) => {
-      if (!autoId.current) return;
-      if (r.status === "ok" && r.code) submitCode(r.code);
-      else {
-        stop(); autoId.current = null; setPhase("failed");
-        setMsg(r.status === "timeout" ? "The verification SMS didn't arrive in time." : "The verification SMS couldn't be read on this phone.");
-      }
-    });
-    return () => sub.remove();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const startAuto = async () => {
-    if (!picked) { setMsg("Choose the SIM that holds your registered number."); return; }
-    if (busy || phase === "sending" || phase === "waiting" || phase === "confirming") return;
-    const hash = getAppHash();
-    if (!hash) return start();                          // cannot compute the hash → Messages fallback
-    setBusy(true); setMsg(""); setPhase("sending");
-    try {
-      const listening = await startSmsRetriever();      // listen BEFORE the code is sent
-      const reading = await readSimsForServer();
-      const { data } = await api.post<any>("/sim-binding/auto-start", { sim: picked, reading, app_hash: hash });
-      autoId.current = data.challenge_id;
-      stop();
-      if (!listening) {                                 // Play services refused — nothing can be read
-        autoId.current = null; setPhase("failed");
-        setMsg("Automatic SMS reading isn't available on this phone. Update Google Play services, then try again.");
-        return;
-      }
-      setPhase("waiting");
-      waitTimer.current = setTimeout(() => {
-        if (autoId.current) { stopSmsRetriever(); autoId.current = null; setPhase("failed"); setMsg("The verification SMS didn't arrive in time."); }
-      }, 120000);
-    } catch (e) {
-      stopSmsRetriever();
-      autoId.current = null;
-      setPhase("failed");
-      setMsg(formatApiError(e));
-    } finally { setBusy(false); }
   };
 
   const start = async () => {
@@ -217,8 +152,8 @@ export default function SecureVerification() {
           const { data: s } = await api.get<any>("/sim-binding/state", { params: { challenge_id: data.challenge_id } });
           if (s.status === "sms_received") { stop(); await confirm(data.challenge_id); }
           else if (s.status !== "pending") {
-            stop(); setPhase("idle"); setChallenge(null);
-            setMsg(s.status === "expired" ? "That code expired. Start again." : "This check was closed. Start again.");
+            stop(); setPhase("failed"); setChallenge(null);
+            setMsg(s.status === "expired" ? "That code expired" : "This check was closed");
           }
         } catch { /* keep polling */ }
       }, 3000);
@@ -252,7 +187,7 @@ export default function SecureVerification() {
 
   const numberOk = !!(s && (s.otply.verified || s.number.verified));
   const simState: StepState = !s ? "needed" : s.sim.bound ? "done" : !s.sim.required ? "off"
-    : phase === "sending" || phase === "confirming" ? "progress" : phase === "waiting" ? "waiting"
+    : phase === "confirming" ? "progress" : phase === "waiting" ? "waiting"
     : phase === "failed" ? "retry" : "needed";
   // Only the steps Slangcart currently requires count towards progress.
   const reqSteps = s ? [true, s.device.required, s.sim.required] : [true, true, true];
@@ -315,7 +250,7 @@ export default function SecureVerification() {
           </Step>
 
           <Step n={3} title="SIM in this phone" icon="radio" state={simState} testID="step-sim"
-            desc="We text a one-time code to your registered number and Slangcart reads it automatically on this phone — no typing.">
+            desc="Send one SMS from the SIM with your registered number. We check on our server that it really came from that number.">
             {s.sim.bound ? (
               <Text style={styles.body2} testID="step-sim-done">
                 {phase === "done" ? "Verification successful. " : ""}Confirmed on SIM {(s.sim.slot_index ?? 0) + 1}{s.sim.carrier ? ` · ${s.sim.carrier}` : ""}.
@@ -377,14 +312,12 @@ export default function SecureVerification() {
                         {phase === "failed" ? (
                           <Text style={styles.warn} testID="step-sim-failed">Verification failed{msg ? `: ${msg}` : "."} Please try again.</Text>
                         ) : null}
-                        {!isRetrieverAvailable() ? (
-                          <Text style={styles.small}>
-                            We&apos;ll open Messages with a one-time code. Press Send there, choosing the same SIM.
-                            Standard SMS charges apply.
-                          </Text>
-                        ) : null}
+                        <Text style={styles.small} testID="step-sim-howto">
+                          We&apos;ll open Messages with a one-time code. Press Send there and choose {picked ? slotLabel(picked) : "the same SIM"}.
+                          A code received on this phone, or forwarded from another phone, never counts. Standard SMS charges apply.
+                        </Text>
                         <TouchableOpacity style={[styles.btnSolid, busy && { opacity: 0.6 }]}
-                          onPress={isRetrieverAvailable() ? startAuto : start}
+                          onPress={start}
                           disabled={busy} testID="step-sim-go">
                           {busy ? <ActivityIndicator color={colors.primaryFg} />
                             : <Text style={styles.btnSolidText}>{phase === "failed" ? "Try again" : "Verify mobile"}</Text>}
@@ -394,12 +327,10 @@ export default function SecureVerification() {
                       <View style={styles.wait} testID="step-sim-progress">
                         <ActivityIndicator color={colors.primary} />
                         <Text style={styles.body2}>
-                          {phase === "sending" ? "Sending verification request…"
-                            : phase === "confirming" ? "Checking your verification…"
-                            : isRetrieverAvailable() ? "Waiting for verification… this usually takes a few seconds."
+                          {phase === "confirming" ? "Checking your verification…"
                             : "Waiting for your SMS… keep the SIM in this phone."}
                         </Text>
-                        {challenge && phase === "waiting" && !isRetrieverAvailable() ? (
+                        {challenge && phase === "waiting" ? (
                           <TouchableOpacity style={styles.btn} onPress={() => openComposer(challenge.send_to, challenge.message)} testID="step-sim-reopen">
                             <Text style={styles.btnText}>Open Messages again</Text>
                           </TouchableOpacity>

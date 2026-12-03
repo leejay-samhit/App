@@ -146,6 +146,46 @@ def phash(data: bytes) -> Optional[int]:
         return None
 
 
+# ── Phase 1 accuracy (Dec 2026) ─────────────────────────────────────────
+# pHash alone matched unrelated products with a similar layout (a flashlight
+# and a toner bottle on white). A suggestion now needs THREE agreeing signals:
+# pHash distance, aspect ratio and a 4×4 colour layout. Percentages are only
+# shown as a hint, never used as proof.
+SAME_PHOTO_BITS = 3        # ≤3/64 bits + same shape + same colours → same photo, other size/compression
+ASPECT_TOL = 0.03
+COLOUR_TOL = 14.0          # mean |Δ| per channel (0-255) across the 4×4 grid
+MIN_SIDE = 150             # smaller than this is not fit for a product page
+
+
+def colour_sig(data: bytes) -> Optional[str]:
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data)).convert("RGB").resize((4, 4), Image.BOX)
+        return bytes(c for px in im.getdata() for c in px).hex()
+    except Exception:
+        return None
+
+
+def colour_dist(a: str, b: str) -> float:
+    x, y = bytes.fromhex(a), bytes.fromhex(b)
+    return sum(abs(i - j) for i, j in zip(x, y)) / max(len(x), 1)
+
+
+async def _signals(r: Dict[str, Any]) -> Dict[str, Any]:
+    """aspect + colour signature for a library row; computed once from the stored file if missing."""
+    if r.get("csig") and r.get("aspect"):
+        return r
+    from core.image_store import FILES
+    f = await db[FILES].find_one({"_id": r.get("key")}, {"data": 1})
+    if not f:
+        return r
+    raw = bytes(f["data"])
+    meta, _ = validate(raw, max_bytes=64 * 1024 * 1024)
+    upd = {"csig": colour_sig(raw), "aspect": round(meta["width"] / max(meta["height"], 1), 4) if meta else None}
+    await db[LIB].update_one({"id": r["id"]}, {"$set": upd})
+    return {**r, **upd}
+
+
 def bands(h: int) -> List[str]:
     return [f"{i}:{(h >> (8 * i)) & 0xFF:02x}" for i in range(8)]
 
@@ -195,10 +235,14 @@ async def find_by_original(orig_sha: str) -> Optional[Dict[str, Any]]:
     )
 
 
-async def find_similar(h: int, exclude_key: str, threshold: int, limit: int = 5) -> List[Dict[str, Any]]:
+async def find_similar(h: int, exclude_key: str, threshold: int, limit: int = 5, *,
+                       aspect: Optional[float] = None, csig: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Look-alikes that agree on ALL signals. Each carries `relation`:
+    "same_photo" (tiny pHash distance) or "possible_variant" (needs a human).
+    Candidates that disagree on shape or colour are dropped as unrelated."""
     cur = db[LIB].find(
         {"phash_bands": {"$in": bands(h)}, "status": "approved", "key": {"$ne": exclude_key}},
-        {"_id": 0, "id": 1, "ref": 1, "phash": 1},
+        {"_id": 0, "id": 1, "key": 1, "ref": 1, "phash": 1, "csig": 1, "aspect": 1, "width": 1, "height": 1, "stored_bytes": 1},
     ).limit(400)
     out = []
     async for r in cur:
@@ -206,9 +250,19 @@ async def find_similar(h: int, exclude_key: str, threshold: int, limit: int = 5)
             d = hamming(h, int(r["phash"], 16))
         except Exception:
             continue
-        if d <= threshold:
-            out.append({"image_id": r["id"], "ref": r["ref"], "distance": d, "similarity": similarity_pct(d)})
-    out.sort(key=lambda x: x["distance"])
+        if d > threshold:
+            continue
+        r = await _signals(r)
+        if aspect and r.get("aspect") and abs(aspect - r["aspect"]) / max(aspect, 1e-6) > ASPECT_TOL:
+            continue                                   # different shape → not the same photograph
+        cd = colour_dist(csig, r["csig"]) if csig and r.get("csig") else None
+        if cd is None or cd > COLOUR_TOL:
+            continue                                   # different colours / no colour proof → unrelated
+        out.append({"image_id": r["id"], "ref": r["ref"], "distance": d, "similarity": similarity_pct(d),
+                    "colour_diff": round(cd, 1), "width": r.get("width"), "height": r.get("height"),
+                    "bytes": r.get("stored_bytes"),
+                    "relation": "same_photo" if d <= SAME_PHOTO_BITS else "possible_variant"})
+    out.sort(key=lambda x: (x["distance"], x["colour_diff"]))
     return out[:limit]
 
 
@@ -239,10 +293,28 @@ async def register(key: str, data: bytes, ctype: str, *, original: Optional[byte
     (meta, _err), h = await asyncio.to_thread(lambda: (validate(data, max_bytes=64 * 1024 * 1024), phash(data)))
     meta = meta or {"width": 0, "height": 0, "mime": ctype, "format": "", "has_alpha": False}
     settings = await get_settings()
+    csig = await asyncio.to_thread(colour_sig, data)
+    aspect = round(meta["width"] / max(meta["height"], 1), 4) if meta.get("height") else None
     candidates: List[Dict[str, Any]] = []
     if review and settings["review_enabled"] and h is not None:
-        candidates = await find_similar(h, key, int(settings["threshold_bits"]))
-    status = "pending_review" if candidates else "approved"
+        candidates = await find_similar(h, key, int(settings["threshold_bits"]), aspect=aspect, csig=csig)
+    # Auto-approval only when every check passes; anything uncertain → a human.
+    reasons: List[str] = []
+    if not _err and meta.get("width") and min(meta["width"], meta["height"]) < MIN_SIDE:
+        reasons.append("low_resolution")
+    if _err:
+        reasons.append("unreadable")
+    # A look-alike that agrees on every signal is shown to a human with its
+    # relation ("same photo, other size/compression" or "possible variant") —
+    # a match never proves which PRODUCT the photo belongs to, so it is never
+    # auto-approved or auto-linked. Only clearly unique, readable photos are.
+    if any(c["relation"] == "possible_variant" for c in candidates):
+        reasons.append("possible_variant")
+    if any(c["relation"] == "same_photo" for c in candidates):
+        reasons.append("same_photo_variant")
+    variant_of = next((c["image_id"] for c in candidates if c["relation"] == "same_photo"), None)
+    status = "pending_review" if reasons else "approved"
+    size_exception = len(data) > 50 * 1024
     now = time.time()
     doc = {
         "_id": image_id_for(key), "id": image_id_for(key), "key": key, "ref": ref,
@@ -253,6 +325,9 @@ async def register(key: str, data: bytes, ctype: str, *, original: Optional[byte
         "compressed": bool(original) and len(data) < len(original),
         "origin": origin, "scope": "vendor" if vendor_id else "master", "owner_vendor_id": vendor_id,
         "first_source_url": source_url, "status": status, "candidates": candidates,
+        "csig": csig, "aspect": aspect, "review_reasons": reasons, "variant_of": variant_of,
+        "decision": "auto_approved" if status == "approved" else "needs_review",
+        "size_exception": size_exception,
         "created_at": now, "updated_at": now, "library_created": origin != "backfill",
     }
     try:
@@ -272,8 +347,10 @@ async def register(key: str, data: bytes, ctype: str, *, original: Optional[byte
             await bump("bytes_saved", len(original) - len(data))
         if status == "pending_review":
             await bump("lookalikes_flagged")
-        await audit(doc["id"], "registered", None, status=status, origin=origin,
-                    candidates=[c["image_id"] for c in candidates])
+        await audit(doc["id"], "auto_approved" if status == "approved" else "sent_to_review", None,
+                    status=status, origin=origin, reasons=reasons, variant_of=variant_of,
+                    size_exception=size_exception, bytes=len(data),
+                    candidates=[{k: c[k] for k in ("image_id", "distance", "colour_diff", "relation")} for c in candidates])
     doc.pop("_id", None)
     return doc
 

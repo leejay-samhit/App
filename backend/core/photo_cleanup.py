@@ -165,7 +165,7 @@ async def vendor_broken_page(vendor_id: str, limit: int = 200) -> Dict[str, Any]
                 if len(out) < limit:
                     out.append({"product_id": p["id"], "name": p.get("name") or "", "missing": len(missing) + (1 if no_cover else 0),
                                 "cover_missing": no_cover or (p.get("image_url") in missing),
-                                "reason": "An admin asked for a new photo" if p["id"] in flagged
+                                "reason": (flagged[p["id"]].get("reason") if flagged[p["id"]].get("kind") == "broken_link" else "An admin asked for a new photo") if p["id"] in flagged
                                 else "Photo file no longer exists" if missing else "No photo added yet"})
     return {"items": out, "count": total}
 

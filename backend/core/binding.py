@@ -329,7 +329,14 @@ async def on_sms_matched(claimed: Dict[str, Any], event_id: str) -> None:
 
 
 async def confirm(user: Dict[str, Any], device: Dict[str, Any], challenge_id: str,
-                  reading: Any) -> Dict[str, Any]:
+                  reading: Any, session_id: Optional[str] = None) -> Dict[str, Any]:
+    """Turn a gateway-matched, customer-SENT challenge into a SIM binding.
+
+    Required, all together (fail closed): challenge of this account, this
+    device and this login session; not expired, not used; the gateway's own
+    originating-number metadata equals the registered number (never a number
+    from the app, never the SMS text); the chosen SIM still in this phone.
+    A code merely received/forwarded/read on a phone is never accepted."""
     policy = await get_policy()
     ch = await db.sms_gateway_challenges.find_one(
         {"id": challenge_id, "user_id": user["id"], "purpose": "sim_bind"}, {"_id": 0},
@@ -354,6 +361,13 @@ async def confirm(user: Dict[str, Any], device: Dict[str, Any], challenge_id: st
         raise BindingError("wrong_device", "This verification belongs to a different device.", 403)
     if ch.get("status") not in ("pending", "sms_received"):
         raise BindingError("challenge_closed", "This verification is closed. Start again.", 409)
+    if ch.get("mode") == "mt_otp":
+        # Gateway-texted code read on a phone: proves delivery, not SIM presence.
+        await reject("received_code_not_sim_proof", "Please verify by sending an SMS from your SIM.")
+    if ch.get("session_id") and session_id != ch.get("session_id"):
+        await audit(user["id"], device["id"], "sim.confirm_rejected", "wrong_session",
+                    details={"challenge_id": ch["id"]})
+        raise BindingError("wrong_session", "This verification belongs to another sign-in. Start again.", 403)
     # Retry limit: every confirm call counts. Early calls (SMS not here yet)
     # and a slot mix-up may be retried; the SIM missing from this phone never.
     if int(ch.get("confirm_attempts") or 0) >= int(policy["max_confirm_attempts"]):
@@ -367,6 +381,11 @@ async def confirm(user: Dict[str, Any], device: Dict[str, Any], challenge_id: st
         await reject("confirm_window_expired", "This verification expired. Start again.")
     if ch.get("mobile") != user.get("phone"):
         await reject("number_changed", "Your mobile number changed. Start again.")
+    # Trusted evidence: the sender the GATEWAY saw, recorded server-side when
+    # the challenge was claimed. Missing or different → never verified.
+    if not ch.get("event_id") or not ch.get("verified_sender") or ch.get("verified_sender") != user.get("phone"):
+        await reject("sender_not_registered_number",
+                     "The SMS didn't come from your registered number. Send it from the SIM with that number.")
 
     present = present_fps(reading)
     if not present:
@@ -383,7 +402,8 @@ async def confirm(user: Dict[str, Any], device: Dict[str, Any], challenge_id: st
                      final=False)
 
     consumed = await db.sms_gateway_challenges.find_one_and_update(
-        {"id": ch["id"], "status": "sms_received"},
+        {"id": ch["id"], "status": "sms_received", "device_id": device["id"],
+         "verified_sender": user.get("phone"), "mode": {"$ne": "mt_otp"}},
         {"$set": {"status": "consumed", "consumed_at": now_utc().isoformat()}},
     )
     if not consumed:
@@ -409,11 +429,9 @@ async def confirm(user: Dict[str, Any], device: Dict[str, Any], challenge_id: st
         "mnc": match["mnc"],
         "is_esim": match["is_esim"],
         "status": "active",
-        # An auto-read code proves the number's SMS reached THIS handset; it cannot
-        # prove which slot received it, so the slot is the customer's own choice.
-        "evidence": ("gateway_code_received_on_device+device_reported_sim" if ch.get("mode") == "mt_otp"
-                     else "sms_sender_match+device_reported_sim"),
-        "slot_proven": ch.get("mode") != "mt_otp",
+        "evidence": "gateway_sender_match+device_reported_sim",
+        "verified_sender": ch.get("verified_sender"),
+        "slot_proven": True,
         "challenge_id": ch["id"],
         "verified_at": now.isoformat(),
         "expires_at": (now + timedelta(days=int(policy["sim_reverify_days"]))).isoformat(),
@@ -501,7 +519,7 @@ async def evaluate(user: Dict[str, Any], device_header: Optional[str]) -> Dict[s
                     "last_invalid_reason": (last_invalid or {}).get("invalid_reason")},
         },
         "require_both": require_both,
-        "evidence_level": "device_reported" if sim else None,
+        "evidence_level": "gateway_sender_verified" if sim else None,
     }
 
 
@@ -537,3 +555,22 @@ async def ensure_indexes() -> None:
     # Chat socket connect tickets (single use, removed by Mongo after expiry).
     await db.ws_tickets.create_index("hash", unique=True)
     await db.ws_tickets.create_index("expire_on", expireAfterSeconds=0)
+    await revoke_received_code_bindings()
+
+
+async def revoke_received_code_bindings() -> int:
+    """Idempotent Dec 2026 fix: SIM bindings created from a gateway-texted code
+    that was merely READ on the phone (forwardable) are not SIM proof. Mark
+    them invalid so those customers re-verify by sending an SMS. Nothing is
+    deleted; history stays; no account becomes verified by this."""
+    q = {"status": "active", "evidence": {"$regex": "^gateway_code_received_on_device"}}
+    users = await db.sim_device_bindings.distinct("user_id", q)
+    now = now_utc().isoformat()
+    res = await db.sim_device_bindings.update_many(q, {"$set": {
+        "status": "invalid", "invalid_reason": "reverify_sender_required", "invalid_at": now}})
+    await db.sms_gateway_challenges.update_many(
+        {"purpose": "sim_bind", "mode": "mt_otp", "status": {"$in": ["pending", "sms_received"]}},
+        {"$set": {"status": "invalidated", "last_failure": "received_code_not_sim_proof", "closed_at": now}})
+    for uid in users:
+        await audit(uid, None, "sim.invalidated", "reverify_sender_required")
+    return res.modified_count

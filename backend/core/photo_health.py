@@ -157,6 +157,7 @@ async def scheduler() -> None:
             if slot and not await db[REPORTS].find_one({"_id": slot[0]}, {"_id": 1}):
                 r = await run(*slot)
                 if r and slot[1] == SLOTS[0][2]:
+                    await unlink_broken()                      # confirmed-broken links only
                     await notify_vendors(slot[0])          # vendors: once a day, morning slot only
             from core.photo_cleanup import purge_due
             await purge_due()                              # finish 7-day undo windows
@@ -183,3 +184,57 @@ async def notify_vendors(slot: str) -> int:
         except Exception as e:  # noqa: BLE001
             log.warning("vendor photo notify %s: %s", v["id"], e)
     return sent
+
+
+async def unlink_broken(*, dry_run: bool = False, recheck_delay: float = 2.0, limit: int = 2000) -> Dict[str, Any]:
+    """Remove ONLY confirmed-broken photo links from products.
+
+    A link counts as permanently broken only when its /api/img file is gone,
+    still gone on a second check, and there is no kept original to restore it
+    from (those are left for an admin to restore). External/temporary/auth
+    fetch failures are never touched here. Each removal is audited, the
+    product is flagged for its vendor's Missing Photos list and the vendor sees
+    the usual placeholder until a new photo goes through normal approval."""
+    found: List[Dict[str, Any]] = []
+    last = None
+    while len(found) < limit:
+        q = {"_id": {"$gt": last}} if last else {}
+        rows = await db.products.find(q, {"_id": 1, "id": 1, "vendor_id": 1, "image_url": 1, "images": 1}) \
+            .sort("_id", 1).limit(PAGE).to_list(PAGE)
+        if not rows:
+            break
+        last = rows[-1]["_id"]
+        keys = {k for p in rows for k in _keys(p)}
+        have = {d["_id"] for d in await db.product_image_files.find({"_id": {"$in": list(keys)}}, {"_id": 1}).to_list(None)} if keys else set()
+        for p in rows:
+            gone = [k for k in _keys(p) if k not in have]
+            if gone:
+                found.append({"product": p, "keys": gone})
+        await asyncio.sleep(0)
+    if found and recheck_delay:
+        await asyncio.sleep(recheck_delay)
+    removed, kept_recoverable = [], 0
+    for f in found:
+        p = f["product"]
+        for k in f["keys"]:
+            if await db.product_image_files.find_one({"_id": k}, {"_id": 1}):
+                continue                                         # came back — temporary
+            ref = f"/api/img/{k}"
+            row = await db[lib.LIB].find_one({"key": k}, {"_id": 0, "id": 1})
+            if row and await db[lib.ORIGINALS].find_one({"image_id": row["id"]}, {"_id": 1}):
+                kept_recoverable += 1                            # restorable — admin decides
+                continue
+            removed.append({"product_id": p["id"], "vendor_id": p.get("vendor_id"), "ref": ref})
+            if dry_run:
+                continue
+            upd: Dict[str, Any] = {"$pull": {"images": {"$regex": f"^/api/img/{k}(\\?|$)"}}}
+            await db.products.update_one({"_id": p["_id"]}, upd)
+            await db.products.update_one({"_id": p["_id"], "image_url": {"$regex": f"^/api/img/{k}(\\?|$)"}},
+                                         [{"$set": {"image_url": {"$ifNull": [{"$arrayElemAt": ["$images", 0]}, ""]}}}])
+            await db[lib.FLAGS].update_one({"product_id": p["id"]}, {"$set": {
+                "product_id": p["id"], "vendor_id": p.get("vendor_id"), "image_id": row["id"] if row else None,
+                "status": "needs_replacement", "kind": "broken_link",
+                "reason": "Photo file no longer exists", "at": time.time()}}, upsert=True)
+            await lib.audit(row["id"] if row else k, "broken_link_removed", None,
+                            product_id=p["id"], ref=ref, reason="file missing on two checks, no original to restore")
+    return {"removed": removed, "kept_recoverable": kept_recoverable, "dry_run": dry_run}
